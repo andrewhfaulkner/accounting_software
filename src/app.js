@@ -704,6 +704,21 @@ function renderCustomerDetail(row) {
   if (!accounts.length) accounts = [{ label: '', account_number: row?.account_number || '', account_type: 'billing', payment_method: '', is_default: true }];
 
   let customerEditing = isNew;
+  const accountOptions = (state.accounts || [])
+    .filter((account) => Number(account.is_active) !== 0)
+    .map((account) => `<option value="${account.id}">${escapeHtml(`${account.code} ${account.name}`)}</option>`)
+    .join('');
+  const workForm = isNew
+    ? ''
+    : `<div class="field-grid">
+        <label class="field">Date<input id="w-date" type="date" value="${today()}" /></label>
+        <label class="field">Account<select id="w-account"><option value="">None</option>${accountOptions}</select></label>
+        <label class="field">Hours<input id="w-hours" type="number" min="0" step="0.25" /></label>
+        <label class="field">Amount<input id="w-amount" type="number" min="0" step="0.01" /></label>
+        <label class="field full">Description<input id="w-desc" placeholder="What work was done" /></label>
+      </div>
+      <p class="muted">Enter hours, an amount, or both. The account is optional.</p>
+      <button type="button" class="btn ghost" id="w-save">Log work</button>`;
   $('detail-root').innerHTML = `<div class="detail-card customer-profile">
     <div class="detail-header customer-header">
       <div class="customer-title-block">
@@ -771,6 +786,11 @@ function renderCustomerDetail(row) {
         <label class="field full">What happened<textarea id="c-act-body" rows="3"></textarea></label>
       </div>
       <button type="button" class="btn ghost" id="c-act-save">Add New Note</button>
+    </div>
+    <div id="customer-work" class="customer-work">
+      <h3 class="section-title">Work log</h3>
+      <div id="work-log-list" class="activity-list"></div>
+      ${workForm}
     </div>
   </div>`;
 
@@ -913,6 +933,76 @@ function renderCustomerDetail(row) {
     }
   });
   renderInteractions();
+
+  function workMeasure(entry) {
+    const parts = [];
+    if (entry.hours != null) parts.push(`${entry.hours} h`);
+    if (entry.amount != null) parts.push(money.format(entry.amount));
+    return parts.join(' · ');
+  }
+  async function renderWorkLogs() {
+    const list = $('work-log-list');
+    if (!list) return;
+    if (isNew) {
+      list.innerHTML = '<p class="muted">Save the customer before logging work.</p>';
+      return;
+    }
+    const items = await window.api.workLogs.list({ customer_id: row.id });
+    const hours = items.reduce((sum, entry) => sum + (entry.hours || 0), 0);
+    const amount = items.reduce((sum, entry) => sum + (entry.amount || 0), 0);
+    const totals = [];
+    if (items.some((entry) => entry.hours != null)) totals.push(`${Math.round(hours * 100) / 100} h`);
+    if (items.some((entry) => entry.amount != null)) totals.push(money.format(Math.round(amount * 100) / 100));
+    list.innerHTML = items.length
+      ? `${totals.length ? `<p class="muted">${totals.join(' · ')}</p>` : ''}${items
+          .map((entry) => {
+            const account = entry.account_code ? `${entry.account_code} ${entry.account_name}` : '';
+            return `<div class="record-card activity-card">
+              <div>
+                <strong>${escapeHtml(entry.work_date)}</strong> ${escapeHtml(entry.description)}
+                <div class="meta">${escapeHtml(workMeasure(entry))}${account ? ` · ${escapeHtml(account)}` : ''}</div>
+              </div>
+              <button type="button" class="btn ghost" data-delete-work="${entry.id}">Remove</button>
+            </div>`;
+          })
+          .join('')}`
+      : '<p class="muted">No work logged yet.</p>';
+  }
+  $('work-log-list').addEventListener('click', async (event) => {
+    const id = event.target.dataset.deleteWork;
+    if (!id) return;
+    if (!(await askConfirm('Remove this work entry?'))) return;
+    try {
+      await window.api.workLogs.delete(Number(id));
+      await renderWorkLogs();
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
+  if (!isNew) {
+    $('w-save').addEventListener('click', async () => {
+      try {
+        const hoursRaw = $('w-hours').value.trim();
+        const amountRaw = $('w-amount').value.trim();
+        await window.api.workLogs.create({
+          customer_id: row.id,
+          account_id: $('w-account').value || null,
+          work_date: $('w-date').value,
+          description: $('w-desc').value.trim(),
+          hours: hoursRaw === '' ? null : Number(hoursRaw),
+          amount: amountRaw === '' ? null : Number(amountRaw),
+        });
+        $('w-desc').value = '';
+        $('w-hours').value = '';
+        $('w-amount').value = '';
+        $('w-account').value = '';
+        await renderWorkLogs();
+      } catch (error) {
+        await notify(error.message);
+      }
+    });
+  }
+  renderWorkLogs();
 
   $('detail-save').addEventListener('click', async () => {
     try {

@@ -407,6 +407,23 @@ function migrate() {
   `);
 
   db.run(`
+    CREATE TABLE IF NOT EXISTS work_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_id INTEGER NOT NULL,
+      account_id INTEGER,
+      work_date TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      hours REAL,
+      amount REAL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      deleted_at TEXT,
+      FOREIGN KEY (customer_id) REFERENCES customers(id),
+      FOREIGN KEY (account_id) REFERENCES accounts(id)
+    );
+  `);
+
+  db.run(`
     CREATE TABLE IF NOT EXISTS compliance_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       tax_year INTEGER NOT NULL,
@@ -2313,6 +2330,92 @@ function monthlyResults(year) {
   });
 }
 
+function mapWorkLog(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    customer_id: Number(row.customer_id),
+    account_id: row.account_id == null ? null : Number(row.account_id),
+    account_code: row.account_code || '',
+    account_name: row.account_name || '',
+    work_date: row.work_date || '',
+    description: row.description || '',
+    hours: row.hours == null || row.hours === '' ? null : Number(row.hours),
+    amount: row.amount == null || row.amount === '' ? null : money(row.amount),
+  };
+}
+
+function listWorkLogs({ customer_id } = {}) {
+  assertDb();
+  const customerId = Number(customer_id);
+  if (!customerId) return [];
+  return rowsFrom(
+    db.exec(
+      `SELECT w.*, a.code AS account_code, a.name AS account_name
+       FROM work_logs w
+       LEFT JOIN accounts a ON a.id = w.account_id
+       WHERE w.deleted_at IS NULL AND w.customer_id = ${customerId}
+       ORDER BY w.work_date DESC, w.id DESC`
+    )
+  ).map(mapWorkLog);
+}
+
+function createWorkLog(payload = {}) {
+  assertDb();
+  const customerId = Number(payload.customer_id);
+  const customer = rowsFrom(
+    db.exec(`SELECT id FROM customers WHERE id = ${customerId} AND deleted_at IS NULL`)
+  )[0];
+  if (!customer) throw new Error('Customer not found');
+  const description = String(payload.description || '').trim();
+  if (!description) throw new Error('Description is required');
+  const workDate = String(payload.work_date || today()).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate)) throw new Error('Use a date in YYYY-MM-DD form');
+  const hoursGiven = payload.hours !== '' && payload.hours != null && Number.isFinite(Number(payload.hours));
+  const amountGiven = payload.amount !== '' && payload.amount != null && Number.isFinite(Number(payload.amount));
+  if (!hoursGiven && !amountGiven) throw new Error('Enter hours or an amount');
+  const hours = hoursGiven ? Math.round(Number(payload.hours) * 100) / 100 : null;
+  const amount = amountGiven ? money(payload.amount) : null;
+  if (hoursGiven && hours < 0) throw new Error('Hours cannot be negative');
+  if (amountGiven && amount < 0) throw new Error('Amount cannot be negative');
+  let accountId = null;
+  if (payload.account_id) {
+    accountId = Number(payload.account_id);
+    const account = rowsFrom(db.exec(`SELECT id FROM accounts WHERE id = ${accountId} AND is_active = 1`))[0];
+    if (!account) throw new Error('Account not found');
+  }
+  db.run(
+    `INSERT INTO work_logs (customer_id, account_id, work_date, description, hours, amount, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+    [customerId, accountId, workDate, description, hours, amount]
+  );
+  const id = lastId();
+  audit('work_log', id, 'created', description);
+  persist();
+  return mapWorkLog(
+    rowsFrom(
+      db.exec(
+        `SELECT w.*, a.code AS account_code, a.name AS account_name
+         FROM work_logs w
+         LEFT JOIN accounts a ON a.id = w.account_id
+         WHERE w.id = ${id}`
+      )
+    )[0]
+  );
+}
+
+function deleteWorkLog(id) {
+  assertDb();
+  const row = rowsFrom(db.exec(`SELECT * FROM work_logs WHERE id = ${Number(id)} AND deleted_at IS NULL`))[0];
+  if (!row) throw new Error('Work log not found');
+  db.run(`UPDATE work_logs SET deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`, [
+    Number(id),
+  ]);
+  audit('work_log', Number(id), 'deleted', row.description || '');
+  persist();
+  return { ok: true };
+}
+
 function dashboard(year) {
   assertDb();
   const y = Number(year) || currentYear();
@@ -2350,6 +2453,9 @@ module.exports = {
   cashFlowSimple,
   listCustomers,
   getCustomer,
+  listWorkLogs,
+  createWorkLog,
+  deleteWorkLog,
   createCustomer,
   updateCustomer,
   deleteCustomer,

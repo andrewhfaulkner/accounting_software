@@ -25,6 +25,11 @@ contextBridge.exposeInMainWorld('api', {
     update: (id, p) => ipcRenderer.invoke('customers:update', id, p),
     delete: (id) => ipcRenderer.invoke('customers:delete', id),
   },
+  workLogs: {
+    list: (f) => ipcRenderer.invoke('workLogs:list', f),
+    create: (p) => ipcRenderer.invoke('workLogs:create', p),
+    delete: (id) => ipcRenderer.invoke('workLogs:delete', id),
+  },
   vendors: {
     list: (f) => ipcRenderer.invoke('vendors:list', f),
     get: (id) => ipcRenderer.invoke('vendors:get', id),

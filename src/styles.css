@@ -251,6 +251,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .customer-profile select:disabled,
 .customer-profile input:disabled { color: var(--ink); opacity: 1; }
+.customer-work { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--line); }
 .customer-subtabs { display: flex; gap: 6px; margin: 0 0 14px; }
 .customer-subtabs .subtab {
   border: 1px solid transparent; background: transparent; padding: 6px 12px;
