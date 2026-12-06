@@ -37,12 +37,57 @@ async function exportToExcel(filePath) {
         entity_type: company.entity_type,
         tax_year: company.tax_year,
         default_sales_tax_rate: company.default_sales_tax_rate,
+        payment_terms: company.payment_terms,
+        payment_instructions: company.payment_instructions,
+        has_logo: company.has_logo,
       },
     ]),
     'Company Profile'
   );
   XLSX.utils.book_append_sheet(wb, sheet(db.listAccounts({ activeOnly: false })), 'Accounts');
-  XLSX.utils.book_append_sheet(wb, sheet(db.listCustomers()), 'Customers');
+  const customers = db.listCustomers();
+  XLSX.utils.book_append_sheet(
+    wb,
+    sheet(
+      customers.map((c) => {
+        const full = db.getCustomer(c.id);
+        return {
+          ...c,
+          contact_count: full?.contacts?.length || 0,
+          account_count: full?.accounts?.length || 0,
+        };
+      })
+    ),
+    'Customers'
+  );
+  XLSX.utils.book_append_sheet(
+    wb,
+    sheet(
+      customers.flatMap((c) => {
+        const full = db.getCustomer(c.id);
+        return (full?.contacts || []).map((contact) => ({
+          customer_id: c.id,
+          customer_name: c.name,
+          ...contact,
+        }));
+      })
+    ),
+    'Customer Contacts'
+  );
+  XLSX.utils.book_append_sheet(
+    wb,
+    sheet(
+      customers.flatMap((c) => {
+        const full = db.getCustomer(c.id);
+        return (full?.accounts || []).map((account) => ({
+          customer_id: c.id,
+          customer_name: c.name,
+          ...account,
+        }));
+      })
+    ),
+    'Customer Accounts'
+  );
   XLSX.utils.book_append_sheet(wb, sheet(db.listVendors()), 'Vendors');
   XLSX.utils.book_append_sheet(wb, sheet(db.listInvoices()), 'Invoices');
   XLSX.utils.book_append_sheet(wb, sheet(db.listExpenses()), 'Expenses');

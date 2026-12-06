@@ -130,6 +130,21 @@ button, input, select, textarea { font: inherit; color: inherit; }
   grid-column: 1 / -1; margin: 8px 0 0; font-size: 0.85rem; letter-spacing: 0.04em;
   text-transform: uppercase; color: var(--muted, #5f6f66);
 }
+.logo-panel { margin: 12px 0 18px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #faf8f3; }
+.logo-row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.logo-preview {
+  width: 140px; height: 72px; border: 1px dashed var(--line); border-radius: 8px;
+  display: grid; place-items: center; background: #fff; overflow: hidden;
+}
+.logo-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.logo-actions { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; max-width: 360px; }
+.repeat-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 10px; }
+.repeat-row {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)) auto;
+  gap: 8px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: #fff;
+}
+.repeat-row input { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; }
+.checkbox-inline { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
 
 .app-modal {
   position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center;

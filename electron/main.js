@@ -131,6 +131,8 @@ handle('tax:updateCompliance', (_e, id, status) => db.updateComplianceItem(id, s
 handle('tax:salesSummary', (_e, year) => db.salesTaxSummary(year));
 handle('company:get', () => db.getCompanyProfile());
 handle('company:update', (_e, p) => db.updateCompanyProfile(p || {}));
+handle('company:setLogo', (_e, p) => db.setCompanyLogo(p || {}));
+handle('company:clearLogo', () => db.clearCompanyLogo());
 handle('audit:list', (_e, limit) => db.listAuditEvents({ limit }));
 handle('db:path', () => db.getDatabasePath());
 

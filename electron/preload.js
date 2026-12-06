@@ -59,6 +59,8 @@ contextBridge.exposeInMainWorld('api', {
   company: {
     get: () => ipcRenderer.invoke('company:get'),
     update: (p) => ipcRenderer.invoke('company:update', p),
+    setLogo: (p) => ipcRenderer.invoke('company:setLogo', p),
+    clearLogo: () => ipcRenderer.invoke('company:clearLogo'),
   },
   audit: { list: (limit) => ipcRenderer.invoke('audit:list', limit) },
   exportExcel: () => ipcRenderer.invoke('export:excel'),

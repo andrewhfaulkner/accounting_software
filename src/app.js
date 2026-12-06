@@ -52,6 +52,10 @@ function companyFormHtml(p = {}, { idPrefix = 'co' } = {}) {
     <label class="field">Default sales tax rate<input id="${prefix}-rate" type="number" step="0.0001" min="0" max="0.0825" value="${p.default_sales_tax_rate ?? 0.0625}" /></label>
     <label class="field checkbox-field"><input id="${prefix}-emp" type="checkbox" ${p.has_employees ? 'checked' : ''}/> Has employees</label>
     <label class="field checkbox-field"><input id="${prefix}-taxable" type="checkbox" ${p.sells_taxable_items ? 'checked' : ''}/> Sells taxable items/services</label>
+    <div class="company-section-title">Invoicing defaults</div>
+    <label class="field">Payment terms<input id="${prefix}-terms" value="${escapeHtml(p.payment_terms || 'Net 30')}" placeholder="Net 30" /></label>
+    <label class="field full">Payment instructions<textarea id="${prefix}-payinstr" rows="2">${escapeHtml(p.payment_instructions || '')}</textarea></label>
+    <label class="field full">Thank-you message<input id="${prefix}-thanks" value="${escapeHtml(p.thank_you_message || 'Thank you for your business.')}" /></label>
     <label class="field full">Notes<textarea id="${prefix}-notes" rows="2">${escapeHtml(p.notes || '')}</textarea></label>
   </div>`;
 }
@@ -78,8 +82,72 @@ function readCompanyForm(idPrefix = 'co') {
     default_sales_tax_rate: Number($(`${prefix}-rate`).value),
     has_employees: $(`${prefix}-emp`).checked,
     sells_taxable_items: $(`${prefix}-taxable`).checked,
+    payment_terms: $(`${prefix}-terms`).value,
+    payment_instructions: $(`${prefix}-payinstr`).value,
+    thank_you_message: $(`${prefix}-thanks`).value,
     notes: $(`${prefix}-notes`).value,
   };
+}
+
+function logoDataUrl(company) {
+  if (!company?.has_logo || !company.logo_base64) return '';
+  return `data:${company.logo_mime || 'image/png'};base64,${company.logo_base64}`;
+}
+
+function companyLogoHtml(company) {
+  const src = logoDataUrl(company);
+  return `<div class="logo-panel">
+    <div class="company-section-title">Company logo</div>
+    <div class="logo-row">
+      <div class="logo-preview">${src ? `<img src="${src}" alt="Company logo" />` : '<span class="muted">No logo uploaded</span>'}</div>
+      <div class="logo-actions">
+        <input type="file" id="co-logo-file" accept="image/png,image/jpeg" class="hidden" />
+        <button type="button" class="btn ghost" id="co-logo-pick">Upload logo</button>
+        ${company?.has_logo ? '<button type="button" class="btn ghost" id="co-logo-clear">Remove</button>' : ''}
+        <p class="muted">PNG or JPEG, under 750 KB. Shown on Company profile and invoice PDFs.</p>
+      </div>
+    </div>
+  </div>`;
+}
+
+function wireCompanyLogoControls() {
+  const pick = $('co-logo-pick');
+  const file = $('co-logo-file');
+  if (!pick || !file) return;
+  pick.addEventListener('click', () => file.click());
+  file.addEventListener('change', async () => {
+    const chosen = file.files?.[0];
+    if (!chosen) return;
+    try {
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Could not read logo file'));
+        reader.readAsDataURL(chosen);
+      });
+      state.company = await window.api.company.setLogo({ mimeType: chosen.type, base64 });
+      applyBrand(state.company);
+      await notify('Company logo saved.');
+      await renderCompanyProfile();
+    } catch (error) {
+      await notify(error.message);
+    } finally {
+      file.value = '';
+    }
+  });
+  const clearBtn = $('co-logo-clear');
+  if (clearBtn) {
+    clearBtn.addEventListener('click', async () => {
+      if (!(await askConfirm('Remove the company logo?'))) return;
+      try {
+        state.company = await window.api.company.clearLogo();
+        applyBrand(state.company);
+        await renderCompanyProfile();
+      } catch (error) {
+        await notify(error.message);
+      }
+    });
+  }
 }
 
 function applyBrand(company) {
@@ -281,7 +349,7 @@ function renderList() {
   } else if (state.tab === 'customers') {
     rows = state.customers.map(
       (c) => `<button type="button" class="list-item ${String(state.selectedId) === String(c.id) ? 'active' : ''}" data-id="${c.id}">
-        <div class="title">${escapeHtml(c.name)}</div><div class="meta">${escapeHtml(c.email || c.contact || 'No contact')}</div></button>`
+        <div class="title">${escapeHtml(c.name)}</div><div class="meta">${escapeHtml(c.account_number ? `#${c.account_number} · ` : '')}${escapeHtml(c.billing_email || c.email || c.contact || 'No contact')}</div></button>`
     );
   } else if (state.tab === 'vendors') {
     rows = state.vendors.map(
@@ -343,8 +411,10 @@ async function renderCompanyProfile() {
     'Company profile',
     `<button type="button" class="btn primary" id="company-save">Save company</button>`,
     `<p class="muted">These details print on invoice PDFs and Excel exports. Required for first-time setup: legal name and mailing address.</p>
+     ${companyLogoHtml(company)}
      ${companyFormHtml(company, { idPrefix: 'co' })}`
   );
+  wireCompanyLogoControls();
   $('company-save').addEventListener('click', async () => {
     try {
       state.company = await window.api.company.update({
@@ -454,42 +524,161 @@ function renderAccountDetail(account) {
   });
 }
 
-function renderPartyDetail(kind, row) {
+function contactRowHtml(contact = {}, index = 0) {
+  return `<div class="repeat-row" data-contact-row="${index}">
+    <input data-f="name" placeholder="Name" value="${escapeHtml(contact.name || '')}" />
+    <input data-f="title" placeholder="Title" value="${escapeHtml(contact.title || '')}" />
+    <input data-f="email" placeholder="Email" value="${escapeHtml(contact.email || '')}" />
+    <input data-f="phone" placeholder="Phone" value="${escapeHtml(contact.phone || '')}" />
+    <label class="checkbox-inline"><input data-f="is_primary" type="checkbox" ${contact.is_primary ? 'checked' : ''}/> Primary</label>
+    <label class="checkbox-inline"><input data-f="is_billing" type="checkbox" ${contact.is_billing ? 'checked' : ''}/> Billing</label>
+    <button type="button" class="btn ghost" data-remove-contact="${index}">×</button>
+  </div>`;
+}
+
+function accountRowHtml(account = {}, index = 0) {
+  return `<div class="repeat-row" data-account-row="${index}">
+    <input data-f="label" placeholder="Label" value="${escapeHtml(account.label || '')}" />
+    <input data-f="account_number" placeholder="Account #" value="${escapeHtml(account.account_number || '')}" />
+    <input data-f="account_type" placeholder="Type (billing/project)" value="${escapeHtml(account.account_type || 'billing')}" />
+    <input data-f="payment_method" placeholder="Payment method" value="${escapeHtml(account.payment_method || '')}" />
+    <input data-f="notes" placeholder="Notes" value="${escapeHtml(account.notes || '')}" />
+    <label class="checkbox-inline"><input data-f="is_default" type="checkbox" ${account.is_default ? 'checked' : ''}/> Default</label>
+    <button type="button" class="btn ghost" data-remove-account="${index}">×</button>
+  </div>`;
+}
+
+function readRepeatRows(root, rowAttr) {
+  return Array.from(root.querySelectorAll(`[${rowAttr}]`)).map((row) => {
+    const get = (f) => row.querySelector(`[data-f="${f}"]`);
+    const out = {};
+    row.querySelectorAll('[data-f]').forEach((el) => {
+      const key = el.dataset.f;
+      out[key] = el.type === 'checkbox' ? el.checked : el.value;
+    });
+    void get;
+    return out;
+  });
+}
+
+function renderCustomerDetail(row) {
   const isNew = !row;
-  const isVendor = kind === 'vendors';
+  let contacts = (row?.contacts?.length ? row.contacts : [{ name: row?.contact || '', email: row?.email || '', phone: row?.phone || '', is_primary: true, is_billing: true }]).map((c) => ({ ...c }));
+  let accounts = (row?.accounts || []).map((a) => ({ ...a }));
+  if (!accounts.length) accounts = [{ label: '', account_number: row?.account_number || '', account_type: 'billing', payment_method: '', is_default: true }];
+
   $('detail-root').innerHTML = detailShell(
-    isNew ? `New ${isVendor ? 'vendor' : 'customer'}` : escapeHtml(row.name),
+    isNew ? 'New customer' : escapeHtml(row.name),
     `${isNew ? '' : '<button type="button" class="btn danger" id="detail-delete">Delete</button>'}
      <button type="button" class="btn primary" id="detail-save">Save</button>`,
     `<div class="field-grid">
+      <div class="company-section-title">Customer</div>
       <label class="field">Name<input id="d-name" value="${escapeHtml(row?.name || '')}" /></label>
-      <label class="field">Contact<input id="d-contact" value="${escapeHtml(row?.contact || '')}" /></label>
+      <label class="field">Account #<input id="d-acct" value="${escapeHtml(row?.account_number || '')}" /></label>
+      <label class="field">Primary contact<input id="d-contact" value="${escapeHtml(row?.contact || '')}" /></label>
+      <label class="field">Phone<input id="d-phone" value="${escapeHtml(row?.phone || '')}" /></label>
       <label class="field">Email<input id="d-email" value="${escapeHtml(row?.email || '')}" /></label>
-      <label class="field full">Address<textarea id="d-address" rows="2">${escapeHtml(row?.address || '')}</textarea></label>
+      <label class="field">Billing email<input id="d-bill-email" value="${escapeHtml(row?.billing_email || '')}" /></label>
+      <label class="field">Website<input id="d-website" value="${escapeHtml(row?.website || '')}" /></label>
+      <label class="field">Payment terms<input id="d-terms" value="${escapeHtml(row?.payment_terms || '')}" placeholder="Net 30" /></label>
+      <label class="field">Credit limit<input id="d-credit" type="number" step="0.01" value="${row?.credit_limit || 0}" /></label>
+      <label class="field">Tax ID<input id="d-taxid" value="${escapeHtml(row?.tax_id || '')}" /></label>
+      <label class="field checkbox-field"><input id="d-exempt" type="checkbox" ${row?.tax_exempt ? 'checked' : ''}/> Tax exempt</label>
+      <div class="company-section-title">Billing address</div>
+      <label class="field full">Street<input id="d-bill1" value="${escapeHtml(row?.billing_address_line1 || row?.address || '')}" /></label>
+      <label class="field full">Line 2<input id="d-bill2" value="${escapeHtml(row?.billing_address_line2 || '')}" /></label>
+      <label class="field">City<input id="d-bill-city" value="${escapeHtml(row?.billing_city || '')}" /></label>
+      <label class="field">State<input id="d-bill-state" maxlength="2" value="${escapeHtml(row?.billing_state || '')}" /></label>
+      <label class="field">ZIP<input id="d-bill-zip" value="${escapeHtml(row?.billing_postal_code || '')}" /></label>
+      <div class="company-section-title">Shipping address</div>
+      <label class="field full">Street<input id="d-ship1" value="${escapeHtml(row?.shipping_address_line1 || '')}" /></label>
+      <label class="field full">Line 2<input id="d-ship2" value="${escapeHtml(row?.shipping_address_line2 || '')}" /></label>
+      <label class="field">City<input id="d-ship-city" value="${escapeHtml(row?.shipping_city || '')}" /></label>
+      <label class="field">State<input id="d-ship-state" maxlength="2" value="${escapeHtml(row?.shipping_state || '')}" /></label>
+      <label class="field">ZIP<input id="d-ship-zip" value="${escapeHtml(row?.shipping_postal_code || '')}" /></label>
       <label class="field full">Notes<textarea id="d-notes" rows="2">${escapeHtml(row?.notes || '')}</textarea></label>
-      ${
-        isVendor
-          ? `<label class="field checkbox-field"><input id="d-1099" type="checkbox" ${row?.is_1099 !== false ? 'checked' : ''}/> 1099 contractor</label>
-             <label class="field checkbox-field"><input id="d-tin" type="checkbox" ${row?.tin_on_file ? 'checked' : ''}/> W-9 / TIN on file</label>`
-          : ''
-      }
-    </div>`
+    </div>
+    <h3 class="section-title">Contacts</h3>
+    <div id="d-contacts" class="repeat-list"></div>
+    <button type="button" class="btn ghost" id="add-contact">Add contact</button>
+    <h3 class="section-title">Accounts</h3>
+    <div id="d-accounts" class="repeat-list"></div>
+    <button type="button" class="btn ghost" id="add-account">Add account</button>`
   );
+
+  const contactsRoot = $('d-contacts');
+  const accountsRoot = $('d-accounts');
+  function renderContacts() {
+    contactsRoot.innerHTML = contacts.map((c, i) => contactRowHtml(c, i)).join('') || '<p class="muted">No contacts yet.</p>';
+  }
+  function renderAccounts() {
+    accountsRoot.innerHTML = accounts.map((a, i) => accountRowHtml(a, i)).join('') || '<p class="muted">No accounts yet.</p>';
+  }
+  function syncContactsFromDom() {
+    contacts = readRepeatRows(contactsRoot, 'data-contact-row');
+  }
+  function syncAccountsFromDom() {
+    accounts = readRepeatRows(accountsRoot, 'data-account-row');
+  }
+  renderContacts();
+  renderAccounts();
+  $('add-contact').addEventListener('click', () => {
+    syncContactsFromDom();
+    contacts.push({ name: '', title: '', email: '', phone: '', is_primary: false, is_billing: false });
+    renderContacts();
+  });
+  $('add-account').addEventListener('click', () => {
+    syncAccountsFromDom();
+    accounts.push({ label: '', account_number: '', account_type: 'billing', payment_method: '', notes: '', is_default: false });
+    renderAccounts();
+  });
+  contactsRoot.addEventListener('click', (e) => {
+    if (e.target.dataset.removeContact == null) return;
+    syncContactsFromDom();
+    contacts.splice(Number(e.target.dataset.removeContact), 1);
+    renderContacts();
+  });
+  accountsRoot.addEventListener('click', (e) => {
+    if (e.target.dataset.removeAccount == null) return;
+    syncAccountsFromDom();
+    accounts.splice(Number(e.target.dataset.removeAccount), 1);
+    renderAccounts();
+  });
+
   $('detail-save').addEventListener('click', async () => {
     try {
+      syncContactsFromDom();
+      syncAccountsFromDom();
       const payload = {
         name: $('d-name').value.trim(),
+        account_number: $('d-acct').value.trim(),
         contact: $('d-contact').value.trim(),
+        phone: $('d-phone').value.trim(),
         email: $('d-email').value.trim(),
-        address: $('d-address').value.trim(),
+        billing_email: $('d-bill-email').value.trim(),
+        website: $('d-website').value.trim(),
+        payment_terms: $('d-terms').value.trim(),
+        credit_limit: Number($('d-credit').value || 0),
+        tax_id: $('d-taxid').value.trim(),
+        tax_exempt: $('d-exempt').checked,
+        billing_address_line1: $('d-bill1').value.trim(),
+        billing_address_line2: $('d-bill2').value.trim(),
+        billing_city: $('d-bill-city').value.trim(),
+        billing_state: $('d-bill-state').value.trim(),
+        billing_postal_code: $('d-bill-zip').value.trim(),
+        address: $('d-bill1').value.trim(),
+        shipping_address_line1: $('d-ship1').value.trim(),
+        shipping_address_line2: $('d-ship2').value.trim(),
+        shipping_city: $('d-ship-city').value.trim(),
+        shipping_state: $('d-ship-state').value.trim(),
+        shipping_postal_code: $('d-ship-zip').value.trim(),
         notes: $('d-notes').value.trim(),
+        contacts,
+        accounts,
       };
-      if (isVendor) {
-        payload.is_1099 = $('d-1099').checked;
-        payload.tin_on_file = $('d-tin').checked;
-      }
-      const api = isVendor ? window.api.vendors : window.api.customers;
-      const saved = isNew ? await api.create(payload) : await api.update(row.id, payload);
+      const saved = isNew
+        ? await window.api.customers.create(payload)
+        : await window.api.customers.update(row.id, payload);
       state.creating = false;
       state.selectedId = saved.id;
       await refreshList();
@@ -500,14 +689,63 @@ function renderPartyDetail(kind, row) {
   });
   if (!isNew) {
     $('detail-delete').addEventListener('click', async () => {
-      if (!(await askConfirm(`Delete this ${isVendor ? 'vendor' : 'customer'}?`))) return;
-      const api = isVendor ? window.api.vendors : window.api.customers;
-      await api.delete(row.id);
+      if (!(await askConfirm('Delete this customer?'))) return;
+      await window.api.customers.delete(row.id);
       state.selectedId = null;
       await refreshList();
       showEmptyDetail();
     });
   }
+}
+
+function renderPartyDetail(kind, row) {
+  if (kind === 'customers') return renderCustomerDetail(row);
+  const isNew = !row;
+  const isVendor = true;
+  $('detail-root').innerHTML = detailShell(
+    isNew ? 'New vendor' : escapeHtml(row.name),
+    `${isNew ? '' : '<button type="button" class="btn danger" id="detail-delete">Delete</button>'}
+     <button type="button" class="btn primary" id="detail-save">Save</button>`,
+    `<div class="field-grid">
+      <label class="field">Name<input id="d-name" value="${escapeHtml(row?.name || '')}" /></label>
+      <label class="field">Contact<input id="d-contact" value="${escapeHtml(row?.contact || '')}" /></label>
+      <label class="field">Email<input id="d-email" value="${escapeHtml(row?.email || '')}" /></label>
+      <label class="field full">Address<textarea id="d-address" rows="2">${escapeHtml(row?.address || '')}</textarea></label>
+      <label class="field full">Notes<textarea id="d-notes" rows="2">${escapeHtml(row?.notes || '')}</textarea></label>
+      <label class="field checkbox-field"><input id="d-1099" type="checkbox" ${row?.is_1099 !== false ? 'checked' : ''}/> 1099 contractor</label>
+      <label class="field checkbox-field"><input id="d-tin" type="checkbox" ${row?.tin_on_file ? 'checked' : ''}/> W-9 / TIN on file</label>
+    </div>`
+  );
+  $('detail-save').addEventListener('click', async () => {
+    try {
+      const payload = {
+        name: $('d-name').value.trim(),
+        contact: $('d-contact').value.trim(),
+        email: $('d-email').value.trim(),
+        address: $('d-address').value.trim(),
+        notes: $('d-notes').value.trim(),
+        is_1099: $('d-1099').checked,
+        tin_on_file: $('d-tin').checked,
+      };
+      const saved = isNew ? await window.api.vendors.create(payload) : await window.api.vendors.update(row.id, payload);
+      state.creating = false;
+      state.selectedId = saved.id;
+      await refreshList();
+      await showSelectedDetail();
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
+  if (!isNew) {
+    $('detail-delete').addEventListener('click', async () => {
+      if (!(await askConfirm('Delete this vendor?'))) return;
+      await window.api.vendors.delete(row.id);
+      state.selectedId = null;
+      await refreshList();
+      showEmptyDetail();
+    });
+  }
+  void isVendor;
 }
 
 function blankLine() {
@@ -533,6 +771,8 @@ function renderInvoiceDetail(invoice) {
       </label>
       <label class="field">Issue date<input id="d-date" type="date" value="${escapeHtml(invoice?.issue_date || today())}" /></label>
       <label class="field">Due date<input id="d-due" type="date" value="${escapeHtml(invoice?.due_date || '')}" /></label>
+      <label class="field">PO number<input id="d-po" value="${escapeHtml(invoice?.po_number || '')}" /></label>
+      <label class="field">Payment terms<input id="d-terms" value="${escapeHtml(invoice?.payment_terms || state.company?.payment_terms || 'Net 30')}" /></label>
       <label class="field checkbox-field"><input id="d-taxable" type="checkbox" ${invoice?.taxable ? 'checked' : ''}/> Taxable (sales tax)</label>
       <label class="field">Sales tax rate<input id="d-taxrate" type="number" step="0.0001" min="0" max="0.0825" value="${invoice?.sales_tax_rate ?? 0.0625}" /></label>
       <label class="field full">Notes<textarea id="d-notes" rows="2">${escapeHtml(invoice?.notes || '')}</textarea></label>
@@ -605,6 +845,8 @@ function renderInvoiceDetail(invoice) {
         status: $('d-status').value,
         issue_date: $('d-date').value,
         due_date: $('d-due').value || null,
+        po_number: $('d-po').value.trim(),
+        payment_terms: $('d-terms').value.trim(),
         notes: $('d-notes').value.trim(),
         taxable: $('d-taxable').checked,
         sales_tax_rate: Number($('d-taxrate').value || 0),

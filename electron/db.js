@@ -297,6 +297,68 @@ function migrate() {
   ensureColumn('entity_profile', 'ein', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('entity_profile', 'texas_taxpayer_number', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('entity_profile', 'setup_complete', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('entity_profile', 'logo_mime', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'logo_base64', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'payment_terms', "TEXT NOT NULL DEFAULT 'Net 30'");
+  ensureColumn('entity_profile', 'payment_instructions', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'thank_you_message', "TEXT NOT NULL DEFAULT 'Thank you for your business.'");
+
+  ensureColumn('customers', 'phone', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'website', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'billing_email', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'billing_address_line1', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'billing_address_line2', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'billing_city', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'billing_state', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'billing_postal_code', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'shipping_address_line1', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'shipping_address_line2', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'shipping_city', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'shipping_state', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'shipping_postal_code', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'account_number', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'payment_terms', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'credit_limit', 'REAL NOT NULL DEFAULT 0');
+  ensureColumn('customers', 'tax_id', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'tax_exempt', 'INTEGER NOT NULL DEFAULT 0');
+
+  ensureColumn('invoices', 'po_number', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('invoices', 'payment_terms', "TEXT NOT NULL DEFAULT ''");
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS customer_contacts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_id INTEGER NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      is_primary INTEGER NOT NULL DEFAULT 0,
+      is_billing INTEGER NOT NULL DEFAULT 0,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      deleted_at TEXT,
+      FOREIGN KEY (customer_id) REFERENCES customers(id)
+    );
+  `);
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS customer_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_id INTEGER NOT NULL,
+      label TEXT NOT NULL DEFAULT '',
+      account_number TEXT NOT NULL DEFAULT '',
+      account_type TEXT NOT NULL DEFAULT 'billing',
+      payment_method TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      deleted_at TEXT,
+      FOREIGN KEY (customer_id) REFERENCES customers(id)
+    );
+  `);
 
   db.run(`
     CREATE TABLE IF NOT EXISTS compliance_items (
@@ -563,36 +625,204 @@ function cashFlowSimple({ year } = {}) {
   };
 }
 
+function mapCustomerRow(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    phone: row.phone || '',
+    website: row.website || '',
+    billing_email: row.billing_email || '',
+    billing_address_line1: row.billing_address_line1 || '',
+    billing_address_line2: row.billing_address_line2 || '',
+    billing_city: row.billing_city || '',
+    billing_state: row.billing_state || '',
+    billing_postal_code: row.billing_postal_code || '',
+    shipping_address_line1: row.shipping_address_line1 || '',
+    shipping_address_line2: row.shipping_address_line2 || '',
+    shipping_city: row.shipping_city || '',
+    shipping_state: row.shipping_state || '',
+    shipping_postal_code: row.shipping_postal_code || '',
+    account_number: row.account_number || '',
+    payment_terms: row.payment_terms || '',
+    credit_limit: Number(row.credit_limit || 0),
+    tax_id: row.tax_id || '',
+    tax_exempt: Number(row.tax_exempt) === 1,
+  };
+}
+
+function listCustomerContacts(customerId) {
+  return rowsFrom(
+    db.exec(
+      `SELECT * FROM customer_contacts
+       WHERE customer_id = ${Number(customerId)} AND deleted_at IS NULL
+       ORDER BY is_primary DESC, name COLLATE NOCASE, id`
+    )
+  ).map((c) => ({
+    ...c,
+    is_primary: Number(c.is_primary) === 1,
+    is_billing: Number(c.is_billing) === 1,
+  }));
+}
+
+function listCustomerAccounts(customerId) {
+  return rowsFrom(
+    db.exec(
+      `SELECT * FROM customer_accounts
+       WHERE customer_id = ${Number(customerId)} AND deleted_at IS NULL
+       ORDER BY is_default DESC, label COLLATE NOCASE, id`
+    )
+  ).map((a) => ({
+    ...a,
+    is_default: Number(a.is_default) === 1,
+  }));
+}
+
+function replaceCustomerContacts(customerId, contacts) {
+  db.run(`UPDATE customer_contacts SET deleted_at=datetime('now') WHERE customer_id=? AND deleted_at IS NULL`, [
+    Number(customerId),
+  ]);
+  (contacts || [])
+    .filter((c) => String(c.name || '').trim() || String(c.email || '').trim() || String(c.phone || '').trim())
+    .forEach((c) => {
+      db.run(
+        `INSERT INTO customer_contacts
+          (customer_id, name, title, email, phone, is_primary, is_billing, notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+        [
+          Number(customerId),
+          String(c.name || '').trim(),
+          String(c.title || '').trim(),
+          String(c.email || '').trim(),
+          String(c.phone || '').trim(),
+          c.is_primary ? 1 : 0,
+          c.is_billing ? 1 : 0,
+          String(c.notes || '').trim(),
+        ]
+      );
+    });
+}
+
+function replaceCustomerAccounts(customerId, accounts) {
+  db.run(`UPDATE customer_accounts SET deleted_at=datetime('now') WHERE customer_id=? AND deleted_at IS NULL`, [
+    Number(customerId),
+  ]);
+  (accounts || [])
+    .filter((a) => String(a.label || '').trim() || String(a.account_number || '').trim())
+    .forEach((a) => {
+      db.run(
+        `INSERT INTO customer_accounts
+          (customer_id, label, account_number, account_type, payment_method, notes, is_default, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+        [
+          Number(customerId),
+          String(a.label || '').trim(),
+          String(a.account_number || '').trim(),
+          String(a.account_type || 'billing').trim() || 'billing',
+          String(a.payment_method || '').trim(),
+          String(a.notes || '').trim(),
+          a.is_default ? 1 : 0,
+        ]
+      );
+    });
+}
+
+function customerPayloadFields(payload, existing = {}) {
+  const name = String(payload.name ?? existing.name ?? '').trim();
+  if (!name) throw new Error('Customer name is required');
+  const addressFallback = String(payload.address ?? existing.address ?? '').trim();
+  const billing1 =
+    String(payload.billing_address_line1 ?? existing.billing_address_line1 ?? '').trim() || addressFallback;
+  return {
+    name,
+    contact: String(payload.contact ?? existing.contact ?? '').trim(),
+    email: String(payload.email ?? existing.email ?? '').trim(),
+    address: addressFallback || billing1,
+    phone: String(payload.phone ?? existing.phone ?? '').trim(),
+    website: String(payload.website ?? existing.website ?? '').trim(),
+    billing_email: String(payload.billing_email ?? existing.billing_email ?? '').trim(),
+    billing_address_line1: billing1,
+    billing_address_line2: String(payload.billing_address_line2 ?? existing.billing_address_line2 ?? '').trim(),
+    billing_city: String(payload.billing_city ?? existing.billing_city ?? '').trim(),
+    billing_state: String(payload.billing_state ?? existing.billing_state ?? '').trim().toUpperCase(),
+    billing_postal_code: String(payload.billing_postal_code ?? existing.billing_postal_code ?? '').trim(),
+    shipping_address_line1: String(payload.shipping_address_line1 ?? existing.shipping_address_line1 ?? '').trim(),
+    shipping_address_line2: String(payload.shipping_address_line2 ?? existing.shipping_address_line2 ?? '').trim(),
+    shipping_city: String(payload.shipping_city ?? existing.shipping_city ?? '').trim(),
+    shipping_state: String(payload.shipping_state ?? existing.shipping_state ?? '').trim().toUpperCase(),
+    shipping_postal_code: String(payload.shipping_postal_code ?? existing.shipping_postal_code ?? '').trim(),
+    account_number: String(payload.account_number ?? existing.account_number ?? '').trim(),
+    payment_terms: String(payload.payment_terms ?? existing.payment_terms ?? '').trim(),
+    credit_limit: Number(payload.credit_limit != null ? payload.credit_limit : existing.credit_limit || 0) || 0,
+    tax_id: String(payload.tax_id ?? existing.tax_id ?? '').trim(),
+    tax_exempt: payload.tax_exempt != null ? (payload.tax_exempt ? 1 : 0) : Number(existing.tax_exempt) === 1 ? 1 : 0,
+    notes: String(payload.notes ?? existing.notes ?? '').trim(),
+  };
+}
+
 function listCustomers({ search = '' } = {}) {
   assertDb();
   let sql = `SELECT * FROM customers WHERE deleted_at IS NULL`;
   if (search) {
     const q = String(search).replace(/'/g, "''").toLowerCase();
-    sql += ` AND (lower(name) LIKE '%${q}%' OR lower(contact) LIKE '%${q}%' OR lower(email) LIKE '%${q}%')`;
+    sql += ` AND (lower(name) LIKE '%${q}%' OR lower(contact) LIKE '%${q}%' OR lower(email) LIKE '%${q}%'
+      OR lower(account_number) LIKE '%${q}%' OR lower(phone) LIKE '%${q}%' OR lower(billing_email) LIKE '%${q}%')`;
   }
   sql += ` ORDER BY name COLLATE NOCASE`;
-  return rowsFrom(db.exec(sql));
+  return rowsFrom(db.exec(sql)).map(mapCustomerRow);
 }
 
 function getCustomer(id) {
   assertDb();
-  return rowsFrom(db.exec(`SELECT * FROM customers WHERE id = ${Number(id)} AND deleted_at IS NULL`))[0] || null;
+  const row = mapCustomerRow(
+    rowsFrom(db.exec(`SELECT * FROM customers WHERE id = ${Number(id)} AND deleted_at IS NULL`))[0]
+  );
+  if (!row) return null;
+  return {
+    ...row,
+    contacts: listCustomerContacts(id),
+    accounts: listCustomerAccounts(id),
+  };
 }
 
 function createCustomer(payload) {
   assertDb();
+  const fields = customerPayloadFields(payload);
   db.run(
-    `INSERT INTO customers (name, contact, email, address, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+    `INSERT INTO customers
+      (name, contact, email, address, phone, website, billing_email,
+       billing_address_line1, billing_address_line2, billing_city, billing_state, billing_postal_code,
+       shipping_address_line1, shipping_address_line2, shipping_city, shipping_state, shipping_postal_code,
+       account_number, payment_terms, credit_limit, tax_id, tax_exempt, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
     [
-      String(payload.name || '').trim(),
-      String(payload.contact || '').trim(),
-      String(payload.email || '').trim(),
-      String(payload.address || '').trim(),
-      String(payload.notes || '').trim(),
+      fields.name,
+      fields.contact,
+      fields.email,
+      fields.address,
+      fields.phone,
+      fields.website,
+      fields.billing_email,
+      fields.billing_address_line1,
+      fields.billing_address_line2,
+      fields.billing_city,
+      fields.billing_state,
+      fields.billing_postal_code,
+      fields.shipping_address_line1,
+      fields.shipping_address_line2,
+      fields.shipping_city,
+      fields.shipping_state,
+      fields.shipping_postal_code,
+      fields.account_number,
+      fields.payment_terms,
+      fields.credit_limit,
+      fields.tax_id,
+      fields.tax_exempt,
+      fields.notes,
     ]
   );
   const id = lastId();
+  if (Array.isArray(payload.contacts)) replaceCustomerContacts(id, payload.contacts);
+  if (Array.isArray(payload.accounts)) replaceCustomerAccounts(id, payload.accounts);
   audit('customer', id, 'created');
   persist();
   return getCustomer(id);
@@ -602,17 +832,43 @@ function updateCustomer(id, payload) {
   assertDb();
   const existing = getCustomer(id);
   if (!existing) throw new Error('Customer not found');
+  const fields = customerPayloadFields(payload, existing);
   db.run(
-    `UPDATE customers SET name=?, contact=?, email=?, address=?, notes=?, updated_at=datetime('now') WHERE id=?`,
+    `UPDATE customers SET
+      name=?, contact=?, email=?, address=?, phone=?, website=?, billing_email=?,
+      billing_address_line1=?, billing_address_line2=?, billing_city=?, billing_state=?, billing_postal_code=?,
+      shipping_address_line1=?, shipping_address_line2=?, shipping_city=?, shipping_state=?, shipping_postal_code=?,
+      account_number=?, payment_terms=?, credit_limit=?, tax_id=?, tax_exempt=?, notes=?, updated_at=datetime('now')
+     WHERE id=?`,
     [
-      String(payload.name ?? existing.name).trim(),
-      String(payload.contact ?? existing.contact).trim(),
-      String(payload.email ?? existing.email).trim(),
-      String(payload.address ?? existing.address).trim(),
-      String(payload.notes ?? existing.notes).trim(),
+      fields.name,
+      fields.contact,
+      fields.email,
+      fields.address,
+      fields.phone,
+      fields.website,
+      fields.billing_email,
+      fields.billing_address_line1,
+      fields.billing_address_line2,
+      fields.billing_city,
+      fields.billing_state,
+      fields.billing_postal_code,
+      fields.shipping_address_line1,
+      fields.shipping_address_line2,
+      fields.shipping_city,
+      fields.shipping_state,
+      fields.shipping_postal_code,
+      fields.account_number,
+      fields.payment_terms,
+      fields.credit_limit,
+      fields.tax_id,
+      fields.tax_exempt,
+      fields.notes,
       Number(id),
     ]
   );
+  if (Array.isArray(payload.contacts)) replaceCustomerContacts(id, payload.contacts);
+  if (Array.isArray(payload.accounts)) replaceCustomerAccounts(id, payload.accounts);
   audit('customer', id, 'updated');
   persist();
   return getCustomer(id);
@@ -623,6 +879,8 @@ function deleteCustomer(id) {
   db.run(`UPDATE customers SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE id=?`, [
     Number(id),
   ]);
+  db.run(`UPDATE customer_contacts SET deleted_at=datetime('now') WHERE customer_id=?`, [Number(id)]);
+  db.run(`UPDATE customer_accounts SET deleted_at=datetime('now') WHERE customer_id=?`, [Number(id)]);
   audit('customer', id, 'deleted');
   persist();
   return { ok: true };
@@ -723,6 +981,10 @@ function vendorPayTotals(year) {
   }));
 }
 
+function formatInvoiceNumber(id) {
+  return `INV-${String(id).padStart(5, '0')}`;
+}
+
 function getInvoice(id) {
   assertDb();
   const invoice = rowsFrom(
@@ -733,6 +995,12 @@ function getInvoice(id) {
     db.exec(`SELECT * FROM invoice_items WHERE invoice_id = ${Number(id)} ORDER BY id`)
   );
   invoice.taxable = Number(invoice.taxable) === 1;
+  invoice.po_number = invoice.po_number || '';
+  invoice.payment_terms = invoice.payment_terms || '';
+  invoice.invoice_number = formatInvoiceNumber(invoice.id);
+  if (invoice.customer_id) {
+    invoice.customer = getCustomer(invoice.customer_id);
+  }
   return invoice;
 }
 
@@ -824,8 +1092,9 @@ function createInvoice(payload) {
   if (!INVOICE_STATUSES.has(status)) throw new Error(`Invalid status: ${status}`);
   let customer_name = String(payload.customer_name || '').trim();
   let customer_id = payload.customer_id ? Number(payload.customer_id) : null;
+  let customer = null;
   if (customer_id) {
-    const customer = getCustomer(customer_id);
+    customer = getCustomer(customer_id);
     if (!customer) throw new Error('Customer not found');
     customer_name = customer.name;
   }
@@ -839,12 +1108,16 @@ function createInvoice(payload) {
   const items = payload.items || [];
   const totals = computeInvoiceTotals(items, taxable, rate);
   const revenue = accountByCode('4000');
+  const payment_terms =
+    String(payload.payment_terms || customer?.payment_terms || profile.payment_terms || 'Net 30').trim() ||
+    'Net 30';
+  const po_number = String(payload.po_number || '').trim();
 
   db.run(
     `INSERT INTO invoices
       (customer_id, customer_name, status, issue_date, due_date, notes, taxable, sales_tax_rate, sales_tax_amount,
-       subtotal, total, revenue_account_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+       subtotal, total, revenue_account_id, po_number, payment_terms, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
     [
       customer_id,
       customer_name,
@@ -858,6 +1131,8 @@ function createInvoice(payload) {
       totals.subtotal,
       totals.total,
       revenue?.id || null,
+      po_number,
+      payment_terms,
     ]
   );
   const id = lastId();
@@ -892,8 +1167,9 @@ function updateInvoice(id, payload) {
   let customer_name = String(payload.customer_name ?? existing.customer_name).trim();
   let customer_id =
     payload.customer_id != null ? Number(payload.customer_id) || null : existing.customer_id;
+  let customer = null;
   if (customer_id) {
-    const customer = getCustomer(customer_id);
+    customer = getCustomer(customer_id);
     if (!customer) throw new Error('Customer not found');
     customer_name = customer.name;
   }
@@ -907,10 +1183,20 @@ function updateInvoice(id, payload) {
     : 0;
   const items = payload.items || existing.items;
   const totals = computeInvoiceTotals(items, taxable, rate);
+  const payment_terms =
+    String(
+      payload.payment_terms ??
+        existing.payment_terms ??
+        customer?.payment_terms ??
+        profile.payment_terms ??
+        'Net 30'
+    ).trim() || 'Net 30';
+  const po_number = String(payload.po_number ?? existing.po_number ?? '').trim();
 
   db.run(
     `UPDATE invoices SET customer_id=?, customer_name=?, status=?, issue_date=?, due_date=?, notes=?,
-      taxable=?, sales_tax_rate=?, sales_tax_amount=?, subtotal=?, total=?, updated_at=datetime('now')
+      taxable=?, sales_tax_rate=?, sales_tax_amount=?, subtotal=?, total=?,
+      po_number=?, payment_terms=?, updated_at=datetime('now')
      WHERE id=?`,
     [
       customer_id,
@@ -924,6 +1210,8 @@ function updateInvoice(id, payload) {
       totals.sales_tax_amount,
       totals.subtotal,
       totals.total,
+      po_number,
+      payment_terms,
       Number(id),
     ]
   );
@@ -1082,6 +1370,12 @@ function getEntityProfile() {
     country: row.country || 'US',
     ein,
     texas_taxpayer_number: row.texas_taxpayer_number || '',
+    logo_mime: row.logo_mime || '',
+    logo_base64: row.logo_base64 || '',
+    has_logo: !!(row.logo_base64 && row.logo_mime),
+    payment_terms: row.payment_terms || 'Net 30',
+    payment_instructions: row.payment_instructions || '',
+    thank_you_message: row.thank_you_message || 'Thank you for your business.',
     has_employees: Number(row.has_employees) === 1,
     sells_taxable_items: Number(row.sells_taxable_items) === 1,
     has_ein: Number(row.has_ein) === 1 || !!ein,
@@ -1147,6 +1441,7 @@ function updateCompanyProfile(payload = {}) {
       address_line1=?, address_line2=?, city=?, state=?, postal_code=?, country=?,
       ein=?, texas_taxpayer_number=?, entity_type=?, tax_year=?,
       has_employees=?, sells_taxable_items=?, default_sales_tax_rate=?, has_ein=?,
+      payment_terms=?, payment_instructions=?, thank_you_message=?,
       setup_complete=?, notes=?, updated_at=datetime('now')
      WHERE id=1`,
     [
@@ -1170,12 +1465,43 @@ function updateCompanyProfile(payload = {}) {
       payload.sells_taxable_items ? 1 : 0,
       rate,
       (ein || payload.has_ein) ? 1 : 0,
+      String(payload.payment_terms ?? existing.payment_terms ?? 'Net 30').trim() || 'Net 30',
+      String(payload.payment_instructions ?? existing.payment_instructions).trim(),
+      String(payload.thank_you_message ?? existing.thank_you_message ?? 'Thank you for your business.').trim(),
       markComplete,
       String(payload.notes ?? existing.notes).trim(),
     ]
   );
   syncComplianceCalendar(tax_year);
   audit('entity_profile', 1, 'company_profile_updated', legal_name);
+  persist();
+  return getCompanyProfile();
+}
+
+const LOGO_MAX_BYTES = 750 * 1024;
+const LOGO_MIME_OK = new Set(['image/png', 'image/jpeg', 'image/jpg']);
+
+function setCompanyLogo({ mimeType, base64 } = {}) {
+  assertDb();
+  const mime = String(mimeType || '').toLowerCase().trim();
+  const data = String(base64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+  if (!LOGO_MIME_OK.has(mime)) throw new Error('Logo must be PNG or JPEG (used on invoice PDFs).');
+  if (!data) throw new Error('Logo file is empty.');
+  const approxBytes = Math.floor((data.length * 3) / 4);
+  if (approxBytes > LOGO_MAX_BYTES) throw new Error('Logo must be under 750 KB.');
+  db.run(
+    `UPDATE entity_profile SET logo_mime=?, logo_base64=?, updated_at=datetime('now') WHERE id=1`,
+    [mime === 'image/jpg' ? 'image/jpeg' : mime, data]
+  );
+  audit('entity_profile', 1, 'logo_updated');
+  persist();
+  return getCompanyProfile();
+}
+
+function clearCompanyLogo() {
+  assertDb();
+  db.run(`UPDATE entity_profile SET logo_mime='', logo_base64='', updated_at=datetime('now') WHERE id=1`);
+  audit('entity_profile', 1, 'logo_cleared');
   persist();
   return getCompanyProfile();
 }
@@ -1530,8 +1856,11 @@ module.exports = {
   getEntityProfile,
   getCompanyProfile,
   updateCompanyProfile,
+  setCompanyLogo,
+  clearCompanyLogo,
   companyProfileComplete,
   updateEntityProfile,
+  formatInvoiceNumber,
   getTaxAccounting,
   listComplianceItems,
   updateComplianceItem,
