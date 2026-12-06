@@ -18,6 +18,17 @@ const state = {
   dashboard: null,
   reports: null,
   selectedRecord: null,
+  products: [],
+  deals: [],
+  stages: [],
+  pendingStage: '',
+};
+
+const uiHooks = {
+  showDetail: null,
+  renderList: null,
+  renderCrmReport: null,
+  fillCustomerExtra: null,
 };
 
 const ENTITY_OPTIONS = [
@@ -271,6 +282,8 @@ function newLabel() {
     {
       accounts: 'New account',
       customers: 'New customer',
+      pipeline: 'New deal',
+      products: 'New product',
       vendors: 'New vendor',
       invoices: 'New invoice',
       expenses: 'New expense',
@@ -280,7 +293,7 @@ function newLabel() {
 }
 
 function canCreate() {
-  return ['accounts', 'customers', 'vendors', 'invoices', 'expenses', 'ledger'].includes(state.tab);
+  return ['accounts', 'customers', 'pipeline', 'products', 'vendors', 'invoices', 'expenses', 'ledger'].includes(state.tab);
 }
 
 async function exportExcelWorkbook() {
@@ -321,14 +334,24 @@ function renderToolbar() {
     });
     return;
   }
-  root.innerHTML = `<input id="filter-search" type="search" placeholder="Search" value="${escapeHtml(state.search)}" />`;
+  const customerTools =
+    state.tab === 'customers'
+      ? `<button type="button" class="btn ghost" id="btn-import-customers">Import</button>
+         <button type="button" class="btn ghost" id="btn-duplicates">Duplicates</button>`
+      : '';
+  root.innerHTML = `<input id="filter-search" type="search" placeholder="Search" value="${escapeHtml(state.search)}" />${customerTools}`;
   $('filter-search').addEventListener('input', async (e) => {
     state.search = e.target.value.trim();
     await refreshList({ keepSelection: true });
   });
+  if (state.tab === 'customers' && window.crmActions) {
+    $('btn-import-customers').addEventListener('click', () => window.crmActions.importCustomers());
+    $('btn-duplicates').addEventListener('click', () => window.crmActions.showDuplicates());
+  }
 }
 
 function renderList() {
+  if (uiHooks.renderList && uiHooks.renderList()) return;
   const root = $('list-root');
   let rows = [];
 
@@ -367,7 +390,7 @@ function renderList() {
     rows = state.expenses.map(
       (e) => `<button type="button" class="list-item ${String(state.selectedId) === String(e.id) ? 'active' : ''}" data-id="${e.id}">
         <div class="title">${money.format(e.amount)} · ${escapeHtml(e.account_name || e.category)}</div>
-        <div class="meta">${escapeHtml(e.date)} · ${escapeHtml(e.vendor_name || 'No vendor')}</div></button>`
+        <div class="meta">${escapeHtml(e.date)} · ${escapeHtml(e.vendor_name || 'No vendor')}${e.customer_name ? ` · ${escapeHtml(e.customer_name)}` : ''}</div></button>`
     );
   } else if (state.tab === 'ledger') {
     rows = state.journal.map(
@@ -376,9 +399,9 @@ function renderList() {
         <div class="meta">${escapeHtml(j.memo || j.source_type)}</div></button>`
     );
   } else if (state.tab === 'reports') {
-    rows = ['pl', 'bs', 'tb', 'cf'].map(
+    rows = ['pl', 'bs', 'tb', 'cf', 'crm'].map(
       (id) => `<button type="button" class="list-item ${state.selectedId === id ? 'active' : ''}" data-id="${id}">
-        <div class="title">${{ pl: 'Profit & Loss', bs: 'Balance Sheet', tb: 'Trial Balance', cf: 'Cash summary' }[id]}</div></button>`
+        <div class="title">${{ pl: 'Profit & Loss', bs: 'Balance Sheet', tb: 'Trial Balance', cf: 'Cash summary', crm: 'CRM pipeline' }[id]}</div></button>`
     );
   } else if (state.tab === 'salestax') {
     rows = [`<button type="button" class="list-item active" data-id="summary"><div class="title">Sales tax summary</div><div class="meta">Collections & nexus</div></button>`];
@@ -479,6 +502,16 @@ async function renderDashboard() {
       <div><div class="muted">Sales tax collected</div><strong>${money.format(d.salesTax.taxCollected)}</strong></div>
       <div><div class="muted">Franchise threshold</div><strong>${d.franchiseUnder ? 'Under' : 'Review'}</strong></div>
     </div>
+    ${
+      d.crm
+        ? `<div class="stat-row">
+            <div><div class="muted">Weighted pipeline</div><strong>${money.format(d.crm.weightedPipeline || 0)}</strong><div class="meta">${d.crm.openDealCount || 0} open deals</div></div>
+            <div><div class="muted">Collected from deals</div><strong>${money.format(d.crm.collectedFromDeals || 0)}</strong></div>
+            <div><div class="muted">Open follow-ups</div><strong>${d.crm.openTaskCount || 0}</strong><div class="meta">${d.crm.overdueTaskCount || 0} overdue</div></div>
+          </div>
+          ${d.crm.overdueTaskCount ? `<div class="alert-banner warn">${d.crm.overdueTaskCount} overdue CRM follow-up${d.crm.overdueTaskCount === 1 ? '' : 's'}.</div>` : ''}`
+        : ''
+    }
     <h3 class="section-title">Upcoming compliance</h3>
     <div class="line-items">
       ${(d.upcomingCompliance || [])
@@ -526,10 +559,14 @@ function renderAccountDetail(account) {
 
 function contactRowHtml(contact = {}, index = 0) {
   return `<div class="repeat-row" data-contact-row="${index}">
+    <input data-f="id" type="hidden" value="${escapeHtml(contact.id || '')}" />
     <input data-f="name" placeholder="Name" value="${escapeHtml(contact.name || '')}" />
     <input data-f="title" placeholder="Title" value="${escapeHtml(contact.title || '')}" />
     <input data-f="email" placeholder="Email" value="${escapeHtml(contact.email || '')}" />
     <input data-f="phone" placeholder="Phone" value="${escapeHtml(contact.phone || '')}" />
+    <input data-f="source" placeholder="Source" value="${escapeHtml(contact.source || '')}" />
+    <input data-f="owner" placeholder="Owner" value="${escapeHtml(contact.owner || '')}" />
+    <input data-f="external_crm_id" placeholder="External id" value="${escapeHtml(contact.external_crm_id || '')}" />
     <label class="checkbox-inline"><input data-f="is_primary" type="checkbox" ${contact.is_primary ? 'checked' : ''}/> Primary</label>
     <label class="checkbox-inline"><input data-f="is_billing" type="checkbox" ${contact.is_billing ? 'checked' : ''}/> Billing</label>
     <button type="button" class="btn ghost" data-remove-contact="${index}">×</button>
@@ -580,6 +617,11 @@ function renderCustomerDetail(row) {
       <label class="field">Email<input id="d-email" value="${escapeHtml(row?.email || '')}" /></label>
       <label class="field">Billing email<input id="d-bill-email" value="${escapeHtml(row?.billing_email || '')}" /></label>
       <label class="field">Website<input id="d-website" value="${escapeHtml(row?.website || '')}" /></label>
+      <label class="field">Industry<input id="d-industry" value="${escapeHtml(row?.industry || '')}" /></label>
+      <label class="field">Source<input id="d-source" value="${escapeHtml(row?.source || '')}" /></label>
+      <label class="field">Owner<input id="d-owner" value="${escapeHtml(row?.owner || '')}" /></label>
+      <label class="field">External CRM id<input id="d-external" value="${escapeHtml(row?.external_crm_id || '')}" /></label>
+      <label class="field">Tags<input id="d-tags" value="${escapeHtml(row?.tags || '')}" placeholder="vip, texas" /></label>
       <label class="field">Payment terms<input id="d-terms" value="${escapeHtml(row?.payment_terms || '')}" placeholder="Net 30" /></label>
       <label class="field">Credit limit<input id="d-credit" type="number" step="0.01" value="${row?.credit_limit || 0}" /></label>
       <label class="field">Tax ID<input id="d-taxid" value="${escapeHtml(row?.tax_id || '')}" /></label>
@@ -598,6 +640,7 @@ function renderCustomerDetail(row) {
       <label class="field">ZIP<input id="d-ship-zip" value="${escapeHtml(row?.shipping_postal_code || '')}" /></label>
       <label class="field full">Notes<textarea id="d-notes" rows="2">${escapeHtml(row?.notes || '')}</textarea></label>
     </div>
+    <div id="crm-customer-extra"></div>
     <h3 class="section-title">Contacts</h3>
     <div id="d-contacts" class="repeat-list"></div>
     <button type="button" class="btn ghost" id="add-contact">Add contact</button>
@@ -622,6 +665,7 @@ function renderCustomerDetail(row) {
   }
   renderContacts();
   renderAccounts();
+  if (!isNew && uiHooks.fillCustomerExtra) uiHooks.fillCustomerExtra(row);
   $('add-contact').addEventListener('click', () => {
     syncContactsFromDom();
     contacts.push({ name: '', title: '', email: '', phone: '', is_primary: false, is_billing: false });
@@ -657,6 +701,11 @@ function renderCustomerDetail(row) {
         email: $('d-email').value.trim(),
         billing_email: $('d-bill-email').value.trim(),
         website: $('d-website').value.trim(),
+        industry: $('d-industry').value.trim(),
+        source: $('d-source').value.trim(),
+        owner: $('d-owner').value.trim(),
+        external_crm_id: $('d-external').value.trim(),
+        tags: $('d-tags').value.trim(),
         payment_terms: $('d-terms').value.trim(),
         credit_limit: Number($('d-credit').value || 0),
         tax_id: $('d-taxid').value.trim(),
@@ -676,6 +725,25 @@ function renderCustomerDetail(row) {
         contacts,
         accounts,
       };
+      if (isNew && window.api.crm) {
+        const match = await window.api.crm.match({
+          name: payload.name,
+          email: payload.email || payload.billing_email,
+          external_crm_id: payload.external_crm_id,
+        });
+        if (match?.customer) {
+          const openExisting = await askConfirm(
+            `A customer already matches on ${match.matchedOn}: ${match.customer.name}. Open that record instead of creating a duplicate?`
+          );
+          if (openExisting) {
+            state.creating = false;
+            state.selectedId = match.customer.id;
+            await refreshList({ keepSelection: true });
+            await showSelectedDetail();
+            return;
+          }
+        }
+      }
       const saved = isNew
         ? await window.api.customers.create(payload)
         : await window.api.customers.update(row.id, payload);
@@ -749,7 +817,11 @@ function renderPartyDetail(kind, row) {
 }
 
 function blankLine() {
-  return { description: '', quantity: 1, unit_price: 0 };
+  return { description: '', quantity: 1, unit_price: 0, product_id: '', taxable: null };
+}
+
+function activeProducts() {
+  return (state.products || []).filter((product) => product.is_active !== false);
 }
 
 function renderInvoiceDetail(invoice) {
@@ -781,18 +853,35 @@ function renderInvoiceDetail(invoice) {
     <div class="line-items" id="d-lines"></div>
     <button type="button" class="btn ghost" id="add-line">Add line</button>
     <p class="muted" id="d-totals"></p>
-    ${invoice?.journal_entry_id ? `<p class="muted">Posted to ledger (journal #${invoice.journal_entry_id}).</p>` : ''}`
+    ${invoice?.deal ? `<p class="muted">CRM deal #${invoice.deal.id} · ${escapeHtml(invoice.deal.name)} · ${escapeHtml(invoice.deal.stage)} · books status ${escapeHtml(invoice.deal.accounting_status || invoice.status)}</p>` : ''}
+    ${invoice?.journal_entry_id ? `<p class="muted">Posted to ledger (journal #${invoice.journal_entry_id}${invoice.payment_journal_entry_id ? `, payment journal #${invoice.payment_journal_entry_id}` : ''}). A sent invoice can be marked paid without editing lines.</p>` : ''}`
   );
 
   const linesRoot = $('d-lines');
   let lines = items.map((i) => ({ ...i }));
+  function lineTaxChecked(item) {
+    if (item.taxable === true || item.taxable === 1) return true;
+    if (item.taxable === false || item.taxable === 0) return false;
+    return !!invoice?.taxable;
+  }
   function renderLines() {
+    const products = activeProducts();
     linesRoot.innerHTML = lines
       .map(
         (item, index) => `<div class="line-item">
+        <select data-i="${index}" data-f="product_id">
+          <option value="">Custom</option>
+          ${products
+            .map(
+              (product) =>
+                `<option value="${product.id}" ${String(item.product_id) === String(product.id) ? 'selected' : ''}>${escapeHtml(product.name)}</option>`
+            )
+            .join('')}
+        </select>
         <input data-i="${index}" data-f="description" placeholder="Description" value="${escapeHtml(item.description || '')}" />
         <input data-i="${index}" data-f="quantity" type="number" step="0.01" value="${item.quantity}" />
         <input data-i="${index}" data-f="unit_price" type="number" step="0.01" value="${item.unit_price}" />
+        <label class="checkbox-inline"><input data-i="${index}" data-f="taxable" type="checkbox" ${lineTaxChecked(item) ? 'checked' : ''}/> Tax</label>
         <button type="button" class="btn ghost" data-remove="${index}">×</button></div>`
       )
       .join('');
@@ -800,27 +889,49 @@ function renderInvoiceDetail(invoice) {
   }
   function readLines() {
     return lines.map((item, index) => {
+      const product = linesRoot.querySelector(`[data-i="${index}"][data-f="product_id"]`);
       const desc = linesRoot.querySelector(`[data-i="${index}"][data-f="description"]`);
       const qty = linesRoot.querySelector(`[data-i="${index}"][data-f="quantity"]`);
       const price = linesRoot.querySelector(`[data-i="${index}"][data-f="unit_price"]`);
+      const taxable = linesRoot.querySelector(`[data-i="${index}"][data-f="taxable"]`);
       return {
+        product_id: product?.value || '',
         description: desc?.value || '',
         quantity: Number(qty?.value || 0),
         unit_price: Number(price?.value || 0),
+        taxable: !!taxable?.checked,
       };
     });
   }
   function updateTotals() {
     const current = readLines();
     const subtotal = current.reduce((s, l) => s + l.quantity * l.unit_price, 0);
-    const taxable = $('d-taxable').checked;
+    const customer = state.customers.find((row) => String(row.id) === String($('d-customer').value));
     const rate = Number($('d-taxrate').value || 0);
-    const tax = taxable ? subtotal * rate : 0;
-    $('d-totals').textContent = `Subtotal ${money.format(subtotal)} · Tax ${money.format(tax)} · Total ${money.format(subtotal + tax)}`;
+    const taxableBase = customer?.tax_exempt ? 0 : current.reduce((s, l) => s + (l.taxable ? l.quantity * l.unit_price : 0), 0);
+    const tax = taxableBase * rate;
+    $('d-totals').textContent = `${customer?.tax_exempt ? 'Tax-exempt customer. ' : ''}Subtotal ${money.format(subtotal)} · Tax ${money.format(tax)} · Total ${money.format(subtotal + tax)}`;
+    $('d-taxable').checked = taxableBase > 0;
   }
   renderLines();
   linesRoot.addEventListener('input', () => {
     lines = readLines();
+    updateTotals();
+  });
+  linesRoot.addEventListener('change', (event) => {
+    lines = readLines();
+    if (event.target.dataset.f === 'product_id' && event.target.value) {
+      const product = activeProducts().find((item) => String(item.id) === event.target.value);
+      const index = Number(event.target.dataset.i);
+      if (product && lines[index]) {
+        lines[index].description = product.name;
+        lines[index].unit_price = product.default_price;
+        lines[index].taxable = !!product.taxable;
+        lines[index].product_id = product.id;
+      }
+      renderLines();
+      return;
+    }
     updateTotals();
   });
   linesRoot.addEventListener('click', (e) => {
@@ -835,8 +946,13 @@ function renderInvoiceDetail(invoice) {
     lines.push(blankLine());
     renderLines();
   });
-  $('d-taxable').addEventListener('change', updateTotals);
+  $('d-taxable').addEventListener('change', () => {
+    const checked = $('d-taxable').checked;
+    lines = readLines().map((line) => ({ ...line, taxable: checked }));
+    renderLines();
+  });
   $('d-taxrate').addEventListener('input', updateTotals);
+  $('d-customer').addEventListener('change', updateTotals);
 
   $('detail-save').addEventListener('click', async () => {
     try {
@@ -850,7 +966,9 @@ function renderInvoiceDetail(invoice) {
         notes: $('d-notes').value.trim(),
         taxable: $('d-taxable').checked,
         sales_tax_rate: Number($('d-taxrate').value || 0),
-        items: readLines().filter((l) => l.description),
+        items: readLines()
+          .filter((l) => l.description)
+          .map((l) => ({ ...l, product_id: Number(l.product_id) || null })),
       };
       if (!payload.customer_id) return notify('Select a customer.');
       if (!payload.items.length) return notify('Add at least one line item.');
@@ -899,11 +1017,27 @@ function renderExpenseDetail(expense) {
       <label class="field">Vendor
         <select id="d-vendor"><option value="">None</option>${state.vendors.map((v)=>`<option value="${v.id}" ${String(expense?.vendor_id)===String(v.id)?'selected':''}>${escapeHtml(v.name)}</option>`).join('')}</select>
       </label>
+      <label class="field">Customer
+        <select id="d-customer"><option value="">None</option>${state.customers.map((c)=>`<option value="${c.id}" ${String(expense?.customer_id)===String(c.id)?'selected':''}>${escapeHtml(c.name)}</option>`).join('')}</select>
+      </label>
+      <label class="field">Deal
+        <select id="d-deal"><option value="">None</option>${(state.deals || []).map((d)=>`<option value="${d.id}" data-customer="${d.customer_id}" ${String(expense?.deal_id)===String(d.id)?'selected':''}>${escapeHtml(d.name)}</option>`).join('')}</select>
+      </label>
       <label class="field">Category<input id="d-category" value="${escapeHtml(expense?.category || 'General')}" /></label>
       <label class="field full">Notes<textarea id="d-notes" rows="3">${escapeHtml(expense?.notes || '')}</textarea></label>
     </div>
-    ${expense?.journal_entry_id ? `<p class="muted">Posted to ledger (journal #${expense.journal_entry_id}).</p>` : '<p class="muted">Saving posts a balanced cash expense entry.</p>'}`
+    ${expense?.journal_entry_id ? `<p class="muted">Posted to ledger (journal #${expense.journal_entry_id}). Amount stays locked. Customer and deal links can still be saved.</p>` : '<p class="muted">Saving posts a balanced cash expense entry. Link a customer or deal when the cost belongs to that relationship.</p>'}`
   );
+  const filterDeals = () => {
+    const customerId = $('d-customer').value;
+    $('d-deal').querySelectorAll('option').forEach((option) => {
+      if (!option.value) return;
+      const match = !customerId || option.dataset.customer === customerId || option.value === $('d-deal').value;
+      option.hidden = !match;
+    });
+  };
+  $('d-customer').addEventListener('change', filterDeals);
+  filterDeals();
   $('detail-save').addEventListener('click', async () => {
     try {
       const payload = {
@@ -911,6 +1045,8 @@ function renderExpenseDetail(expense) {
         date: $('d-date').value,
         account_id: Number($('d-account').value),
         vendor_id: Number($('d-vendor').value) || null,
+        customer_id: Number($('d-customer').value) || null,
+        deal_id: Number($('d-deal').value) || null,
         category: $('d-category').value.trim(),
         notes: $('d-notes').value.trim(),
       };
@@ -1017,6 +1153,7 @@ function renderJournalDetail(entry) {
 
 async function renderReport(kind) {
   const year = state.year;
+  if (kind === 'crm' && uiHooks.renderCrmReport) return uiHooks.renderCrmReport();
   let html = '';
   if (kind === 'pl') {
     const pl = await window.api.reports.pl(year);
@@ -1052,7 +1189,7 @@ async function renderReport(kind) {
     ? '<p class="muted">Company profile not set — add it under Company for invoice/report branding.</p>'
     : `<p class="muted">${escapeHtml(company.display_name)}${company.ein ? ` · EIN ${escapeHtml(company.ein)}` : ''}${company.texas_taxpayer_number ? ` · TX # ${escapeHtml(company.texas_taxpayer_number)}` : ''}</p>`;
   $('detail-root').innerHTML = detailShell(
-    { pl: 'Profit & Loss', bs: 'Balance Sheet', tb: 'Trial Balance', cf: 'Cash summary' }[kind],
+    { pl: 'Profit & Loss', bs: 'Balance Sheet', tb: 'Trial Balance', cf: 'Cash summary', crm: 'CRM pipeline' }[kind],
     '',
     `${companyLine}${html}`
   );
@@ -1180,6 +1317,7 @@ function showEmptyDetail() {
 }
 
 async function showSelectedDetail() {
+  if (uiHooks.showDetail && (await uiHooks.showDetail())) return;
   if (state.tab === 'dashboard') return renderDashboard();
   if (state.tab === 'company') return renderCompanyProfile();
   if (state.tab === 'salestax') return renderSalesTax();
@@ -1240,6 +1378,11 @@ async function refreshList({ keepSelection = false } = {}) {
   if (state.tab === 'expenses') state.expenses = await window.api.expenses.list({ search: state.search });
   else state.expenses = await window.api.expenses.list({});
   if (state.tab === 'ledger') state.journal = await window.api.journal.list({});
+  if (window.api.crm) {
+    state.stages = await window.api.crm.stages();
+    state.products = await window.api.crm.products.list(state.tab === 'products' ? { search: state.search } : {});
+    state.deals = await window.api.crm.deals.list(state.tab === 'pipeline' ? { search: state.search } : {});
+  }
   if (state.tab === 'dashboard') state.dashboard = await window.api.dashboard();
   if (state.tab === 'compliance' || state.tab === 'salestax') {
     state.tax = await window.api.tax.get(state.year);
@@ -1293,6 +1436,22 @@ async function boot() {
   wireAppModal();
   wirePdfPreview();
   wireEvents();
+  if (window.installCrmUi) {
+    window.installCrmUi({
+      state,
+      $,
+      escapeHtml,
+      detailShell,
+      money,
+      today,
+      notify,
+      askConfirm,
+      refreshList,
+      showSelectedDetail,
+      renderList,
+      uiHooks,
+    });
+  }
   const company = await loadCompanyProfile();
   if (company.needs_setup) {
     showCompanySetup(company);

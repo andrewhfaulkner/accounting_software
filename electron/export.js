@@ -129,6 +129,51 @@ async function exportToExcel(filePath) {
   );
   XLSX.utils.book_append_sheet(wb, sheet(tax.calendar), 'Compliance');
   XLSX.utils.book_append_sheet(wb, sheet(tax.form1099), '1099 Watch');
+  XLSX.utils.book_append_sheet(wb, sheet(db.listProducts()), 'Products');
+  XLSX.utils.book_append_sheet(wb, sheet(db.listDeals()), 'Deals');
+  XLSX.utils.book_append_sheet(wb, sheet(db.listActivities()), 'Activities');
+  const quotes = db.listQuotes();
+  XLSX.utils.book_append_sheet(
+    wb,
+    sheet(quotes.map(({ items, ...quote }) => quote)),
+    'Quotes'
+  );
+  XLSX.utils.book_append_sheet(
+    wb,
+    sheet(
+      quotes.flatMap((quote) =>
+        (quote.items || []).map((item) => ({
+          quote_id: quote.id,
+          customer_id: quote.customer_id,
+          deal_id: quote.deal_id,
+          ...item,
+        }))
+      )
+    ),
+    'Quote Lines'
+  );
+  const crm = db.crmSummary(year);
+  XLSX.utils.book_append_sheet(
+    wb,
+    sheet([
+      { metric: 'Open pipeline', amount: crm.openPipelineValue },
+      { metric: 'Weighted pipeline', amount: crm.weightedPipeline },
+      { metric: 'Won value', amount: crm.wonValue },
+      { metric: 'Invoiced from deals', amount: crm.invoicedFromDeals },
+      { metric: 'Collected from deals', amount: crm.collectedFromDeals },
+      { metric: 'Linked expenses', amount: crm.linkedExpenseTotal },
+      { metric: 'Open tasks', amount: crm.openTaskCount },
+      { metric: 'Overdue tasks', amount: crm.overdueTaskCount },
+      ...crm.stages.map((stage) => ({
+        metric: `Stage ${stage.label}`,
+        amount: stage.value,
+        count: stage.count,
+        weighted: stage.weighted,
+      })),
+    ]),
+    'CRM Summary'
+  );
+  XLSX.utils.book_append_sheet(wb, sheet(db.listActivities({ openOnly: true, taskOnly: true })), 'Open Tasks');
   XLSX.utils.book_append_sheet(wb, sheet(db.listAuditEvents({ limit: 500 })), 'Audit');
 
   XLSX.writeFile(wb, filePath);

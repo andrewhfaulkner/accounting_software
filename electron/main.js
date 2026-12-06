@@ -125,6 +125,46 @@ handle('expenses:get', (_e, id) => db.getExpense(id));
 handle('expenses:create', (_e, p) => db.createExpense(p));
 handle('expenses:update', (_e, id, p) => db.updateExpense(id, p));
 handle('expenses:delete', (_e, id) => db.deleteExpense(id));
+handle('crm:stages', () => db.crmStages());
+handle('crm:summary', (_e, year) => db.crmSummary(year));
+handle('crm:match', (_e, p) => db.matchCustomer(p || {}));
+handle('crm:duplicates', () => db.findDuplicateCustomers());
+handle('crm:products:list', (_e, f) => db.listProducts(f || {}));
+handle('crm:products:get', (_e, id) => db.getProduct(id));
+handle('crm:products:create', (_e, p) => db.createProduct(p));
+handle('crm:products:update', (_e, id, p) => db.updateProduct(id, p));
+handle('crm:products:delete', (_e, id) => db.deleteProduct(id));
+handle('crm:deals:list', (_e, f) => db.listDeals(f || {}));
+handle('crm:deals:get', (_e, id) => db.getDeal(id));
+handle('crm:deals:create', (_e, p) => db.createDeal(p));
+handle('crm:deals:update', (_e, id, p) => db.updateDeal(id, p));
+handle('crm:deals:delete', (_e, id) => db.deleteDeal(id));
+handle('crm:deals:convert', (_e, id) => db.convertDealToInvoice(id));
+handle('crm:activities:list', (_e, f) => db.listActivities(f || {}));
+handle('crm:activities:create', (_e, p) => db.createActivity(p));
+handle('crm:activities:update', (_e, id, p) => db.updateActivity(id, p));
+handle('crm:activities:complete', (_e, id) => db.completeActivity(id));
+handle('crm:activities:delete', (_e, id) => db.deleteActivity(id));
+handle('crm:quotes:list', (_e, f) => db.listQuotes(f || {}));
+handle('crm:quotes:get', (_e, id) => db.getQuote(id));
+handle('crm:quotes:create', (_e, p) => db.createQuote(p));
+handle('crm:quotes:update', (_e, id, p) => db.updateQuote(id, p));
+handle('crm:quotes:accept', (_e, id) => db.acceptQuote(id));
+handle('crm:quotes:decline', (_e, id) => db.declineQuote(id));
+handle('crm:import', async () => {
+  const XLSX = require('xlsx');
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Import customers',
+    filters: [{ name: 'Spreadsheets', extensions: ['xlsx', 'xls', 'csv'] }],
+    properties: ['openFile'],
+  });
+  restoreRendererFocus();
+  if (result.canceled || !result.filePaths?.[0]) return { canceled: true };
+  const workbook = XLSX.readFile(result.filePaths[0]);
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+  return { canceled: false, file: result.filePaths[0], ...db.importCustomers(rows) };
+});
 handle('tax:get', (_e, year) => db.getTaxAccounting(year));
 handle('tax:updateProfile', (_e, p) => db.updateEntityProfile(p || {}));
 handle('tax:updateCompliance', (_e, id, status) => db.updateComplianceItem(id, status));

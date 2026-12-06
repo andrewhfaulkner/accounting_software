@@ -15,6 +15,11 @@ const {
 
 let db = null;
 let dbPath = null;
+let crmApi = null;
+
+function normalizeCustomerName(name) {
+  return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
 
 const ACCOUNT_TYPES = new Set(['asset', 'liability', 'equity', 'income', 'cogs', 'expense']);
 const INVOICE_STATUSES = new Set(['draft', 'sent', 'paid', 'void']);
@@ -321,9 +326,21 @@ function migrate() {
   ensureColumn('customers', 'credit_limit', 'REAL NOT NULL DEFAULT 0');
   ensureColumn('customers', 'tax_id', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('customers', 'tax_exempt', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('customers', 'industry', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'source', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'owner', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'external_crm_id', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'tags', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customers', 'normalized_name', "TEXT NOT NULL DEFAULT ''");
 
   ensureColumn('invoices', 'po_number', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('invoices', 'payment_terms', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('invoices', 'deal_id', 'INTEGER');
+  ensureColumn('invoices', 'quote_id', 'INTEGER');
+  ensureColumn('invoice_items', 'product_id', 'INTEGER');
+  ensureColumn('invoice_items', 'taxable', 'INTEGER');
+  ensureColumn('expenses', 'customer_id', 'INTEGER');
+  ensureColumn('expenses', 'deal_id', 'INTEGER');
 
   db.run(`
     CREATE TABLE IF NOT EXISTS customer_contacts (
@@ -385,6 +402,18 @@ function migrate() {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
+
+  ensureColumn('customer_contacts', 'source', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customer_contacts', 'owner', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('customer_contacts', 'external_crm_id', "TEXT NOT NULL DEFAULT ''");
+
+  if (crmApi) crmApi.migrateSchema();
+  rowsFrom(db.exec('SELECT id, name FROM customers WHERE deleted_at IS NULL')).forEach((row) => {
+    db.run(`UPDATE customers SET normalized_name = ? WHERE id = ? AND (normalized_name IS NULL OR normalized_name = '')`, [
+      normalizeCustomerName(row.name),
+      row.id,
+    ]);
+  });
 
   // Legacy tables may exist from earlier builds; leave them but unused.
   seedChartOfAccounts();
@@ -647,6 +676,12 @@ function mapCustomerRow(row) {
     credit_limit: Number(row.credit_limit || 0),
     tax_id: row.tax_id || '',
     tax_exempt: Number(row.tax_exempt) === 1,
+    industry: row.industry || '',
+    source: row.source || '',
+    owner: row.owner || '',
+    external_crm_id: row.external_crm_id || '',
+    tags: row.tags || '',
+    normalized_name: row.normalized_name || normalizeCustomerName(row.name),
   };
 }
 
@@ -661,6 +696,9 @@ function listCustomerContacts(customerId) {
     ...c,
     is_primary: Number(c.is_primary) === 1,
     is_billing: Number(c.is_billing) === 1,
+    source: c.source || '',
+    owner: c.owner || '',
+    external_crm_id: c.external_crm_id || '',
   }));
 }
 
@@ -678,28 +716,49 @@ function listCustomerAccounts(customerId) {
 }
 
 function replaceCustomerContacts(customerId, contacts) {
-  db.run(`UPDATE customer_contacts SET deleted_at=datetime('now') WHERE customer_id=? AND deleted_at IS NULL`, [
-    Number(customerId),
-  ]);
+  const existing = listCustomerContacts(customerId);
+  const keep = new Set();
   (contacts || [])
     .filter((c) => String(c.name || '').trim() || String(c.email || '').trim() || String(c.phone || '').trim())
     .forEach((c) => {
-      db.run(
-        `INSERT INTO customer_contacts
-          (customer_id, name, title, email, phone, is_primary, is_billing, notes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
-        [
-          Number(customerId),
-          String(c.name || '').trim(),
-          String(c.title || '').trim(),
-          String(c.email || '').trim(),
-          String(c.phone || '').trim(),
-          c.is_primary ? 1 : 0,
-          c.is_billing ? 1 : 0,
-          String(c.notes || '').trim(),
-        ]
-      );
+      const fields = [
+        String(c.name || '').trim(),
+        String(c.title || '').trim(),
+        String(c.email || '').trim(),
+        String(c.phone || '').trim(),
+        c.is_primary ? 1 : 0,
+        c.is_billing ? 1 : 0,
+        String(c.notes || '').trim(),
+        String(c.source || '').trim(),
+        String(c.owner || '').trim(),
+        String(c.external_crm_id || '').trim(),
+      ];
+      const existingId = Number(c.id);
+      if (existingId && existing.some((row) => Number(row.id) === existingId)) {
+        db.run(
+          `UPDATE customer_contacts SET name=?, title=?, email=?, phone=?, is_primary=?, is_billing=?, notes=?,
+            source=?, owner=?, external_crm_id=?, deleted_at=NULL, updated_at=datetime('now')
+           WHERE id=? AND customer_id=?`,
+          [...fields, existingId, Number(customerId)]
+        );
+        keep.add(existingId);
+      } else {
+        db.run(
+          `INSERT INTO customer_contacts
+            (customer_id, name, title, email, phone, is_primary, is_billing, notes, source, owner, external_crm_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+          [Number(customerId), ...fields]
+        );
+        keep.add(lastId());
+      }
     });
+  existing.forEach((row) => {
+    if (!keep.has(Number(row.id))) {
+      db.run(`UPDATE customer_contacts SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE id=?`, [
+        Number(row.id),
+      ]);
+    }
+  });
 }
 
 function replaceCustomerAccounts(customerId, accounts) {
@@ -755,8 +814,27 @@ function customerPayloadFields(payload, existing = {}) {
     credit_limit: Number(payload.credit_limit != null ? payload.credit_limit : existing.credit_limit || 0) || 0,
     tax_id: String(payload.tax_id ?? existing.tax_id ?? '').trim(),
     tax_exempt: payload.tax_exempt != null ? (payload.tax_exempt ? 1 : 0) : Number(existing.tax_exempt) === 1 ? 1 : 0,
+    industry: String(payload.industry ?? existing.industry ?? '').trim(),
+    source: String(payload.source ?? existing.source ?? '').trim(),
+    owner: String(payload.owner ?? existing.owner ?? '').trim(),
+    external_crm_id: String(payload.external_crm_id ?? existing.external_crm_id ?? '').trim(),
+    tags: String(payload.tags ?? existing.tags ?? '').trim(),
+    normalized_name: normalizeCustomerName(name),
     notes: String(payload.notes ?? existing.notes ?? '').trim(),
   };
+}
+
+function assertExternalCrmId(externalId, exceptId) {
+  const value = String(externalId || '').trim();
+  if (!value) return;
+  const row = rowsFrom(
+    db.exec(
+      `SELECT id FROM customers WHERE deleted_at IS NULL AND external_crm_id = '${value.replace(/'/g, "''")}' LIMIT 1`
+    )
+  )[0];
+  if (row && Number(row.id) !== Number(exceptId || 0)) {
+    throw new Error('Another customer already uses this external CRM id');
+  }
 }
 
 function listCustomers({ search = '' } = {}) {
@@ -765,7 +843,9 @@ function listCustomers({ search = '' } = {}) {
   if (search) {
     const q = String(search).replace(/'/g, "''").toLowerCase();
     sql += ` AND (lower(name) LIKE '%${q}%' OR lower(contact) LIKE '%${q}%' OR lower(email) LIKE '%${q}%'
-      OR lower(account_number) LIKE '%${q}%' OR lower(phone) LIKE '%${q}%' OR lower(billing_email) LIKE '%${q}%')`;
+      OR lower(account_number) LIKE '%${q}%' OR lower(phone) LIKE '%${q}%' OR lower(billing_email) LIKE '%${q}%'
+      OR lower(industry) LIKE '%${q}%' OR lower(owner) LIKE '%${q}%' OR lower(tags) LIKE '%${q}%'
+      OR lower(external_crm_id) LIKE '%${q}%')`;
   }
   sql += ` ORDER BY name COLLATE NOCASE`;
   return rowsFrom(db.exec(sql)).map(mapCustomerRow);
@@ -781,19 +861,22 @@ function getCustomer(id) {
     ...row,
     contacts: listCustomerContacts(id),
     accounts: listCustomerAccounts(id),
+    relationship: crmApi ? crmApi.customerRelationship(id) : null,
   };
 }
 
 function createCustomer(payload) {
   assertDb();
   const fields = customerPayloadFields(payload);
+  assertExternalCrmId(fields.external_crm_id);
   db.run(
     `INSERT INTO customers
       (name, contact, email, address, phone, website, billing_email,
        billing_address_line1, billing_address_line2, billing_city, billing_state, billing_postal_code,
        shipping_address_line1, shipping_address_line2, shipping_city, shipping_state, shipping_postal_code,
-       account_number, payment_terms, credit_limit, tax_id, tax_exempt, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+       account_number, payment_terms, credit_limit, tax_id, tax_exempt,
+       industry, source, owner, external_crm_id, tags, normalized_name, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
     [
       fields.name,
       fields.contact,
@@ -817,6 +900,12 @@ function createCustomer(payload) {
       fields.credit_limit,
       fields.tax_id,
       fields.tax_exempt,
+      fields.industry,
+      fields.source,
+      fields.owner,
+      fields.external_crm_id,
+      fields.tags,
+      fields.normalized_name,
       fields.notes,
     ]
   );
@@ -833,12 +922,14 @@ function updateCustomer(id, payload) {
   const existing = getCustomer(id);
   if (!existing) throw new Error('Customer not found');
   const fields = customerPayloadFields(payload, existing);
+  assertExternalCrmId(fields.external_crm_id, id);
   db.run(
     `UPDATE customers SET
       name=?, contact=?, email=?, address=?, phone=?, website=?, billing_email=?,
       billing_address_line1=?, billing_address_line2=?, billing_city=?, billing_state=?, billing_postal_code=?,
       shipping_address_line1=?, shipping_address_line2=?, shipping_city=?, shipping_state=?, shipping_postal_code=?,
-      account_number=?, payment_terms=?, credit_limit=?, tax_id=?, tax_exempt=?, notes=?, updated_at=datetime('now')
+      account_number=?, payment_terms=?, credit_limit=?, tax_id=?, tax_exempt=?,
+      industry=?, source=?, owner=?, external_crm_id=?, tags=?, normalized_name=?, notes=?, updated_at=datetime('now')
      WHERE id=?`,
     [
       fields.name,
@@ -863,6 +954,12 @@ function updateCustomer(id, payload) {
       fields.credit_limit,
       fields.tax_id,
       fields.tax_exempt,
+      fields.industry,
+      fields.source,
+      fields.owner,
+      fields.external_crm_id,
+      fields.tags,
+      fields.normalized_name,
       fields.notes,
       Number(id),
     ]
@@ -881,6 +978,15 @@ function deleteCustomer(id) {
   ]);
   db.run(`UPDATE customer_contacts SET deleted_at=datetime('now') WHERE customer_id=?`, [Number(id)]);
   db.run(`UPDATE customer_accounts SET deleted_at=datetime('now') WHERE customer_id=?`, [Number(id)]);
+  db.run(`UPDATE deals SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE customer_id=? AND deleted_at IS NULL`, [
+    Number(id),
+  ]);
+  db.run(`UPDATE activities SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE customer_id=? AND deleted_at IS NULL`, [
+    Number(id),
+  ]);
+  db.run(`UPDATE quotes SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE customer_id=? AND deleted_at IS NULL`, [
+    Number(id),
+  ]);
   audit('customer', id, 'deleted');
   persist();
   return { ok: true };
@@ -993,8 +1099,21 @@ function getInvoice(id) {
   if (!invoice) return null;
   invoice.items = rowsFrom(
     db.exec(`SELECT * FROM invoice_items WHERE invoice_id = ${Number(id)} ORDER BY id`)
-  );
+  ).map((item) => ({
+    ...item,
+    taxable: item.taxable == null ? null : Number(item.taxable) === 1,
+  }));
   invoice.taxable = Number(invoice.taxable) === 1;
+  if (invoice.deal_id) {
+    invoice.deal =
+      rowsFrom(
+        db.exec(
+          `SELECT id, name, stage, accounting_status FROM deals WHERE id = ${Number(invoice.deal_id)}`
+        )
+      )[0] || null;
+  } else {
+    invoice.deal = null;
+  }
   invoice.po_number = invoice.po_number || '';
   invoice.payment_terms = invoice.payment_terms || '';
   invoice.invoice_number = formatInvoiceNumber(invoice.id);
@@ -1019,25 +1138,52 @@ function listInvoices({ status = '', search = '' } = {}) {
 function replaceInvoiceItems(invoiceId, items) {
   db.run(`DELETE FROM invoice_items WHERE invoice_id = ?`, [invoiceId]);
   (items || []).forEach((item) => {
+    const taxable = item.taxable == null || item.taxable === '' ? null : item.taxable ? 1 : 0;
     db.run(
-      `INSERT INTO invoice_items (invoice_id, description, quantity, unit_price) VALUES (?, ?, ?, ?)`,
+      `INSERT INTO invoice_items (invoice_id, description, quantity, unit_price, product_id, taxable)
+       VALUES (?, ?, ?, ?, ?, ?)`,
       [
         invoiceId,
         String(item.description || '').trim(),
         Number(item.quantity) || 0,
         Number(item.unit_price) || 0,
+        item.product_id ? Number(item.product_id) : null,
+        taxable,
       ]
     );
   });
 }
 
+function lineTaxFlag(item) {
+  if (!item || item.taxable == null || item.taxable === '') return null;
+  return item.taxable === true || item.taxable === 1 || item.taxable === '1';
+}
+
 function computeInvoiceTotals(items, taxable, rate) {
-  const subtotal = money(
-    (items || []).reduce((s, item) => s + Number(item.quantity || 0) * Number(item.unit_price || 0), 0)
+  const list = items || [];
+  const subtotal = money(list.reduce((s, item) => s + Number(item.quantity || 0) * Number(item.unit_price || 0), 0));
+  const flags = list.map(lineTaxFlag);
+  const lineMode = flags.some((flag) => flag != null);
+  const taxableBase = money(
+    list.reduce((sum, item, index) => {
+      const taxed = lineMode ? flags[index] === true : !!taxable;
+      return sum + (taxed ? Number(item.quantity || 0) * Number(item.unit_price || 0) : 0);
+    }, 0)
   );
-  const sales_tax_rate = taxable ? Math.round((Number(rate) || 0) * 10000) / 10000 : 0;
-  const sales_tax_amount = taxable ? money(subtotal * sales_tax_rate) : 0;
-  return { subtotal, sales_tax_rate, sales_tax_amount, total: money(subtotal + sales_tax_amount) };
+  const sales_tax_rate = taxableBase > 0 ? Math.round((Number(rate) || 0) * 10000) / 10000 : 0;
+  const sales_tax_amount = taxableBase > 0 ? money(taxableBase * sales_tax_rate) : 0;
+  return {
+    subtotal,
+    sales_tax_rate,
+    sales_tax_amount,
+    total: money(subtotal + sales_tax_amount),
+    taxable: taxableBase > 0,
+  };
+}
+
+function prepareInvoiceItems(items, customer) {
+  if (!customer?.tax_exempt) return items || [];
+  return (items || []).map((item) => ({ ...item, taxable: false }));
 }
 
 function postInvoiceJournal(invoice) {
@@ -1048,10 +1194,41 @@ function postInvoiceJournal(invoice) {
   const taxPayable = accountByCode('2100')?.id;
   if (!revenue || !ar) throw new Error('Required AR/Revenue accounts missing');
 
+  const buckets = new Map();
+  const items = invoice.items || [];
+  if (!items.length) {
+    buckets.set(revenue, invoice.subtotal);
+  } else {
+    items.forEach((item) => {
+      const amount = money(Number(item.quantity || 0) * Number(item.unit_price || 0));
+      if (!amount) return;
+      let accountId = revenue;
+      if (item.product_id) {
+        const product = rowsFrom(
+          db.exec(`SELECT income_account_id FROM products WHERE id = ${Number(item.product_id)} AND deleted_at IS NULL`)
+        )[0];
+        if (product?.income_account_id) accountId = product.income_account_id;
+      }
+      buckets.set(accountId, money((buckets.get(accountId) || 0) + amount));
+    });
+  }
+  if (!buckets.size) buckets.set(revenue, invoice.subtotal);
   const lines = [
     { account_id: ar, description: `Invoice #${invoice.id}`, debit: invoice.total, credit: 0 },
-    { account_id: revenue, description: `Invoice #${invoice.id} revenue`, debit: 0, credit: invoice.subtotal },
   ];
+  const entries = [...buckets.entries()];
+  let allocated = 0;
+  entries.forEach(([accountId, amount], index) => {
+    const credit = index === entries.length - 1 ? money(invoice.subtotal - allocated) : amount;
+    allocated = money(allocated + credit);
+    if (!credit) return;
+    lines.push({
+      account_id: accountId,
+      description: `Invoice #${invoice.id} revenue`,
+      debit: 0,
+      credit,
+    });
+  });
   if (invoice.sales_tax_amount > 0) {
     if (!taxPayable) throw new Error('Sales Tax Payable account missing');
     lines.push({
@@ -1101,12 +1278,14 @@ function createInvoice(payload) {
   if (!customer_name) throw new Error('Customer is required');
 
   const profile = getEntityProfile();
-  const taxable = !!payload.taxable;
-  const rate = taxable
-    ? Number(payload.sales_tax_rate != null ? payload.sales_tax_rate : profile.default_sales_tax_rate)
-    : 0;
-  const items = payload.items || [];
-  const totals = computeInvoiceTotals(items, taxable, rate);
+  const items = prepareInvoiceItems(payload.items || [], customer);
+  const headerTaxable = customer?.tax_exempt ? false : !!payload.taxable;
+  const lineWantsTax = items.some((item) => lineTaxFlag(item) === true);
+  const rate =
+    !customer?.tax_exempt && (headerTaxable || lineWantsTax)
+      ? Number(payload.sales_tax_rate != null ? payload.sales_tax_rate : profile.default_sales_tax_rate)
+      : 0;
+  const totals = computeInvoiceTotals(items, headerTaxable, rate);
   const revenue = accountByCode('4000');
   const payment_terms =
     String(payload.payment_terms || customer?.payment_terms || profile.payment_terms || 'Net 30').trim() ||
@@ -1116,8 +1295,8 @@ function createInvoice(payload) {
   db.run(
     `INSERT INTO invoices
       (customer_id, customer_name, status, issue_date, due_date, notes, taxable, sales_tax_rate, sales_tax_amount,
-       subtotal, total, revenue_account_id, po_number, payment_terms, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+       subtotal, total, revenue_account_id, po_number, payment_terms, deal_id, quote_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
     [
       customer_id,
       customer_name,
@@ -1125,7 +1304,7 @@ function createInvoice(payload) {
       payload.issue_date || today(),
       payload.due_date || null,
       String(payload.notes || '').trim(),
-      taxable ? 1 : 0,
+      totals.taxable ? 1 : 0,
       totals.sales_tax_rate,
       totals.sales_tax_amount,
       totals.subtotal,
@@ -1133,6 +1312,8 @@ function createInvoice(payload) {
       revenue?.id || null,
       po_number,
       payment_terms,
+      payload.deal_id ? Number(payload.deal_id) : null,
+      payload.quote_id ? Number(payload.quote_id) : null,
     ]
   );
   const id = lastId();
@@ -1150,18 +1331,63 @@ function createInvoice(payload) {
   }
 
   audit('invoice', id, 'created', status);
-  persist();
+  const saved = getInvoice(id);
+  if (crmApi) crmApi.onInvoiceSaved(saved, null);
+  else persist();
   return getInvoice(id);
+}
+
+function invoiceContentSame(existing, payload) {
+  if (!payload || payload.items == null) return true;
+  const customerId = payload.customer_id != null ? Number(payload.customer_id) || null : existing.customer_id;
+  if (Number(customerId || 0) !== Number(existing.customer_id || 0)) return false;
+  if (payload.issue_date && payload.issue_date !== existing.issue_date) return false;
+  if (payload.due_date !== undefined && (payload.due_date || null) !== (existing.due_date || null)) return false;
+  if (payload.notes != null && String(payload.notes).trim() !== String(existing.notes || '').trim()) return false;
+  if (payload.po_number != null && String(payload.po_number).trim() !== String(existing.po_number || '').trim()) return false;
+  if (payload.payment_terms != null && String(payload.payment_terms).trim() !== String(existing.payment_terms || '').trim()) {
+    return false;
+  }
+  if (payload.taxable != null && !!payload.taxable !== !!existing.taxable) return false;
+  const next = payload.items || [];
+  const prev = existing.items || [];
+  if (next.length !== prev.length) return false;
+  return next.every((item, index) => {
+    const was = prev[index];
+    return (
+      String(item.description || '').trim() === String(was.description || '').trim() &&
+      money(item.quantity) === money(was.quantity) &&
+      money(item.unit_price) === money(was.unit_price)
+    );
+  });
 }
 
 function updateInvoice(id, payload) {
   assertDb();
   const existing = getInvoice(id);
   if (!existing) throw new Error('Invoice not found');
+  const nextStatus = String(payload.status || existing.status).toLowerCase();
   if (existing.journal_entry_id) {
-    throw new Error('Posted invoices cannot be edited. Void and recreate if needed.');
+    if (
+      existing.status === 'sent' &&
+      nextStatus === 'paid' &&
+      !existing.payment_journal_entry_id &&
+      invoiceContentSame(existing, payload)
+    ) {
+      const pay = postInvoicePayment(existing);
+      db.run(
+        `UPDATE invoices SET status='paid', payment_journal_entry_id=?, updated_at=datetime('now') WHERE id=?`,
+        [pay.id, Number(id)]
+      );
+      audit('invoice', id, 'updated', 'paid');
+      const saved = getInvoice(id);
+      if (crmApi) crmApi.onInvoiceSaved(saved, existing.status);
+      else persist();
+      return getInvoice(id);
+    }
+    throw new Error('Posted invoices cannot be edited. A sent invoice can be marked paid without changing its lines.');
   }
-  const status = String(payload.status || existing.status).toLowerCase();
+  const status = nextStatus;
   if (!INVOICE_STATUSES.has(status)) throw new Error(`Invalid status: ${status}`);
 
   let customer_name = String(payload.customer_name ?? existing.customer_name).trim();
@@ -1175,14 +1401,22 @@ function updateInvoice(id, payload) {
   }
 
   const profile = getEntityProfile();
-  const taxable = payload.taxable != null ? !!payload.taxable : existing.taxable;
-  const rate = taxable
-    ? Number(
-        payload.sales_tax_rate != null ? payload.sales_tax_rate : existing.sales_tax_rate || profile.default_sales_tax_rate
-      )
-    : 0;
-  const items = payload.items || existing.items;
-  const totals = computeInvoiceTotals(items, taxable, rate);
+  const items = prepareInvoiceItems(payload.items || existing.items, customer);
+  const headerTaxable = customer?.tax_exempt
+    ? false
+    : payload.taxable != null
+      ? !!payload.taxable
+      : !!existing.taxable;
+  const lineWantsTax = items.some((item) => lineTaxFlag(item) === true);
+  const rate =
+    !customer?.tax_exempt && (headerTaxable || lineWantsTax)
+      ? Number(
+          payload.sales_tax_rate != null
+            ? payload.sales_tax_rate
+            : existing.sales_tax_rate || profile.default_sales_tax_rate
+        )
+      : 0;
+  const totals = computeInvoiceTotals(items, headerTaxable, rate);
   const payment_terms =
     String(
       payload.payment_terms ??
@@ -1205,7 +1439,7 @@ function updateInvoice(id, payload) {
       payload.issue_date || existing.issue_date,
       payload.due_date ?? existing.due_date,
       String(payload.notes ?? existing.notes).trim(),
-      taxable ? 1 : 0,
+      totals.taxable ? 1 : 0,
       totals.sales_tax_rate,
       totals.sales_tax_amount,
       totals.subtotal,
@@ -1229,7 +1463,9 @@ function updateInvoice(id, payload) {
   }
 
   audit('invoice', id, 'updated', status);
-  persist();
+  const savedInvoice = getInvoice(id);
+  if (crmApi) crmApi.onInvoiceSaved(savedInvoice, existing.status);
+  else persist();
   return getInvoice(id);
 }
 
@@ -1246,15 +1482,19 @@ function deleteInvoice(id) {
 function listExpenses({ search = '', account_id = '' } = {}) {
   assertDb();
   let sql = `
-    SELECT e.*, a.code AS account_code, a.name AS account_name, v.name AS vendor_name
+    SELECT e.*, a.code AS account_code, a.name AS account_name, v.name AS vendor_name,
+           c.name AS customer_name, d.name AS deal_name
     FROM expenses e
     LEFT JOIN accounts a ON a.id = e.account_id
     LEFT JOIN vendors v ON v.id = e.vendor_id
+    LEFT JOIN customers c ON c.id = e.customer_id
+    LEFT JOIN deals d ON d.id = e.deal_id
     WHERE e.deleted_at IS NULL`;
   if (account_id) sql += ` AND e.account_id = ${Number(account_id)}`;
   if (search) {
     const q = String(search).replace(/'/g, "''").toLowerCase();
-    sql += ` AND (lower(e.notes) LIKE '%${q}%' OR lower(e.category) LIKE '%${q}%' OR lower(COALESCE(v.name,'')) LIKE '%${q}%')`;
+    sql += ` AND (lower(e.notes) LIKE '%${q}%' OR lower(e.category) LIKE '%${q}%' OR lower(COALESCE(v.name,'')) LIKE '%${q}%'
+      OR lower(COALESCE(c.name,'')) LIKE '%${q}%' OR lower(COALESCE(d.name,'')) LIKE '%${q}%')`;
   }
   sql += ` ORDER BY e.date DESC, e.id DESC`;
   return rowsFrom(db.exec(sql));
@@ -1265,10 +1505,13 @@ function getExpense(id) {
   return (
     rowsFrom(
       db.exec(
-        `SELECT e.*, a.code AS account_code, a.name AS account_name, v.name AS vendor_name
+        `SELECT e.*, a.code AS account_code, a.name AS account_name, v.name AS vendor_name,
+                c.name AS customer_name, d.name AS deal_name
          FROM expenses e
          LEFT JOIN accounts a ON a.id = e.account_id
          LEFT JOIN vendors v ON v.id = e.vendor_id
+         LEFT JOIN customers c ON c.id = e.customer_id
+         LEFT JOIN deals d ON d.id = e.deal_id
          WHERE e.id = ${Number(id)} AND e.deleted_at IS NULL`
       )
     )[0] || null
@@ -1291,14 +1534,35 @@ function postExpenseJournal(expense) {
   });
 }
 
+function expenseLinks(payload, existing = {}) {
+  const customer_id =
+    payload.customer_id !== undefined
+      ? Number(payload.customer_id) || null
+      : existing.customer_id
+        ? Number(existing.customer_id)
+        : null;
+  const deal_id =
+    payload.deal_id !== undefined ? Number(payload.deal_id) || null : existing.deal_id ? Number(existing.deal_id) : null;
+  if (customer_id && !getCustomer(customer_id)) throw new Error('Customer not found');
+  if (deal_id) {
+    const deal = rowsFrom(db.exec(`SELECT id, customer_id FROM deals WHERE id = ${Number(deal_id)} AND deleted_at IS NULL`))[0];
+    if (!deal) throw new Error('Deal not found');
+    if (customer_id && Number(deal.customer_id) !== Number(customer_id)) {
+      throw new Error('Deal belongs to a different customer');
+    }
+  }
+  return { customer_id, deal_id };
+}
+
 function createExpense(payload) {
   assertDb();
   const amount = money(payload.amount);
   if (!(amount > 0)) throw new Error('Amount must be positive');
   const account_id = payload.account_id ? Number(payload.account_id) : accountByCode('6900')?.id;
+  const links = expenseLinks(payload);
   db.run(
-    `INSERT INTO expenses (amount, date, account_id, vendor_id, category, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+    `INSERT INTO expenses (amount, date, account_id, vendor_id, category, notes, customer_id, deal_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
     [
       amount,
       payload.date || today(),
@@ -1306,6 +1570,8 @@ function createExpense(payload) {
       payload.vendor_id ? Number(payload.vendor_id) : null,
       String(payload.category || 'General').trim(),
       String(payload.notes || '').trim(),
+      links.customer_id,
+      links.deal_id,
     ]
   );
   const id = lastId();
@@ -1321,20 +1587,26 @@ function updateExpense(id, payload) {
   assertDb();
   const existing = getExpense(id);
   if (!existing) throw new Error('Expense not found');
-  if (existing.journal_entry_id) {
-    throw new Error('Posted expenses cannot be edited. Delete and recreate if needed.');
+  const links = expenseLinks(payload, existing);
+  const nextAmount = money(payload.amount ?? existing.amount);
+  const nextDate = payload.date || existing.date;
+  const nextAccount = payload.account_id ? Number(payload.account_id) : existing.account_id;
+  const nextVendor = payload.vendor_id != null ? Number(payload.vendor_id) || null : existing.vendor_id;
+  const nextCategory = String(payload.category ?? existing.category).trim();
+  const nextNotes = String(payload.notes ?? existing.notes).trim();
+  const booksChanged =
+    nextAmount !== money(existing.amount) ||
+    nextDate !== existing.date ||
+    Number(nextAccount || 0) !== Number(existing.account_id || 0) ||
+    Number(nextVendor || 0) !== Number(existing.vendor_id || 0) ||
+    nextCategory !== String(existing.category || '') ||
+    nextNotes !== String(existing.notes || '');
+  if (existing.journal_entry_id && booksChanged) {
+    throw new Error('Posted expenses cannot change amount or accounts. Customer and deal links can still be updated.');
   }
   db.run(
-    `UPDATE expenses SET amount=?, date=?, account_id=?, vendor_id=?, category=?, notes=?, updated_at=datetime('now') WHERE id=?`,
-    [
-      money(payload.amount ?? existing.amount),
-      payload.date || existing.date,
-      payload.account_id ? Number(payload.account_id) : existing.account_id,
-      payload.vendor_id != null ? Number(payload.vendor_id) || null : existing.vendor_id,
-      String(payload.category ?? existing.category).trim(),
-      String(payload.notes ?? existing.notes).trim(),
-      Number(id),
-    ]
+    `UPDATE expenses SET amount=?, date=?, account_id=?, vendor_id=?, category=?, notes=?, customer_id=?, deal_id=?, updated_at=datetime('now') WHERE id=?`,
+    [nextAmount, nextDate, nextAccount, nextVendor, nextCategory, nextNotes, links.customer_id, links.deal_id, Number(id)]
   );
   audit('expense', id, 'updated');
   persist();
@@ -1719,14 +1991,29 @@ function salesTaxSummary(year) {
   const y = Number(year) || currentYear();
   const rows = rowsFrom(
     db.exec(
-      `SELECT COALESCE(SUM(subtotal),0) AS taxable_sales,
-              COALESCE(SUM(sales_tax_amount),0) AS tax_collected,
+      `SELECT COALESCE(SUM(sales_tax_amount),0) AS tax_collected,
               COUNT(*) AS invoice_count
        FROM invoices
        WHERE deleted_at IS NULL AND taxable = 1 AND status IN ('sent','paid')
          AND substr(issue_date,1,4)='${y}'`
     )
   )[0];
+  const taxableSalesRow = rowsFrom(
+    db.exec(
+      `SELECT COALESCE(SUM(
+          CASE
+            WHEN ii.taxable IS NULL AND i.taxable = 1 THEN ii.quantity * ii.unit_price
+            WHEN ii.taxable = 1 THEN ii.quantity * ii.unit_price
+            ELSE 0
+          END
+        ), 0) AS taxable_sales
+       FROM invoices i
+       JOIN invoice_items ii ON ii.invoice_id = i.id
+       WHERE i.deleted_at IS NULL AND i.taxable = 1 AND i.status IN ('sent','paid')
+         AND substr(i.issue_date,1,4)='${y}'`
+    )
+  )[0];
+  rows.taxable_sales = taxableSalesRow?.taxable_sales || 0;
   const profile = getEntityProfile();
   const revenue = booksRevenueExpenses(y).revenue;
   return {
@@ -1815,6 +2102,7 @@ function dashboard() {
     salesTax,
     franchiseUnder: tax.franchise.underThreshold,
     upcomingCompliance: tax.calendar.filter((c) => c.status === 'open').slice(0, 6),
+    crm: crmApi ? crmApi.crmSummary(year) : null,
   };
 }
 
@@ -1869,4 +2157,49 @@ module.exports = {
   dashboard,
   ENTITY_TYPES,
   SALES_TAX,
+  crmStages: () => crmApi.DEAL_STAGES,
+  listProducts: (...args) => crmApi.listProducts(...args),
+  getProduct: (...args) => crmApi.getProduct(...args),
+  createProduct: (...args) => crmApi.createProduct(...args),
+  updateProduct: (...args) => crmApi.updateProduct(...args),
+  deleteProduct: (...args) => crmApi.deleteProduct(...args),
+  listDeals: (...args) => crmApi.listDeals(...args),
+  getDeal: (...args) => crmApi.getDeal(...args),
+  createDeal: (...args) => crmApi.createDeal(...args),
+  updateDeal: (...args) => crmApi.updateDeal(...args),
+  deleteDeal: (...args) => crmApi.deleteDeal(...args),
+  convertDealToInvoice: (...args) => crmApi.convertDealToInvoice(...args),
+  listActivities: (...args) => crmApi.listActivities(...args),
+  createActivity: (...args) => crmApi.createActivity(...args),
+  updateActivity: (...args) => crmApi.updateActivity(...args),
+  completeActivity: (...args) => crmApi.completeActivity(...args),
+  deleteActivity: (...args) => crmApi.deleteActivity(...args),
+  listQuotes: (...args) => crmApi.listQuotes(...args),
+  getQuote: (...args) => crmApi.getQuote(...args),
+  createQuote: (...args) => crmApi.createQuote(...args),
+  updateQuote: (...args) => crmApi.updateQuote(...args),
+  acceptQuote: (...args) => crmApi.acceptQuote(...args),
+  declineQuote: (...args) => crmApi.declineQuote(...args),
+  crmSummary: (...args) => crmApi.crmSummary(...args),
+  matchCustomer: (...args) => crmApi.matchCustomer(...args),
+  findDuplicateCustomers: (...args) => crmApi.findDuplicateCustomers(...args),
+  importCustomers: (...args) => crmApi.importCustomers(...args),
 };
+
+crmApi = require('./crm').createCrm({
+  getDb: () => db,
+  rowsFrom,
+  assertDb,
+  persist,
+  lastId,
+  money,
+  today,
+  audit,
+  getCustomer,
+  createCustomer,
+  updateCustomer,
+  listCustomers,
+  getEntityProfile,
+  createInvoice,
+  getInvoice,
+});

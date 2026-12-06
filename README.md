@@ -1,6 +1,6 @@
 # Ledger Local
 
-Simple free desktop accounting MVP for Windows. Track expenses and invoices offline with a local SQLite database.
+Simple free desktop accounting MVP for Windows. Track expenses and invoices offline with a local SQLite database. The CRM lives in the same books: customers are the billing companies, and deals, quotes, and activities sit beside invoices and expenses.
 
 ## Features
 
@@ -9,7 +9,9 @@ Simple free desktop accounting MVP for Windows. Track expenses and invoices offl
 - **Invoices**: create / edit / delete, saved client + line items, totals, status (`draft` / `sent` / `paid`), list + search/status filter
 - **Export Excel**: real `.xlsx` workbook with Expenses, Invoices, and Invoice Lines sheets
 - **Invoice PDF**: generate a local PDF for any invoice row (ready to send for payment)
-- Local persistence via SQLite (`sql.js`) under the Electron user data folder
+- **CRM**: pipeline (lead → won/lost), products with taxability and income accounts, quotes, tasks and activity history, customer dedupe/import
+- **Deal to invoice**: a won deal or an accepted quote creates a draft invoice. Sending and paying it posts the ledger and updates the deal.
+- Local persistence via SQLite (`sql.js`) under the Electron user data folder (`ledger-local.sqlite`)
 
 ## Requirements
 
