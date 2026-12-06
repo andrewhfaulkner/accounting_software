@@ -16,37 +16,55 @@ app
     await db.initDatabase(path.join(app.getPath('userData'), 'tax-prep-proof-db'));
 
     const handlers = {
-      'expenses:list': (_e, f) => db.listExpenses(f || {}),
-      'expenses:categories': () => db.getExpenseCategories(),
-      'clients:list': (_e, f) => db.listClients(f || {}),
-      'clients:get': (_e, id) => db.getClient(id),
-      'clients:crm': (_e, id) => db.getClientCrm(id),
-      'clients:create': (_e, p) => db.createClient(p),
-      'clients:openFollowups': () => db.listOpenFollowups(),
+      'dashboard:get': (_e, year) => db.dashboard(year),
+      'accounts:list': (_e, opts) => db.listAccounts(opts || {}),
+      'journal:list': (_e, f) => db.listJournalEntries(f || {}),
+      'reports:pl': (_e, year) => db.profitAndLoss({ year }),
+      'reports:bs': (_e, asOf) => db.balanceSheet({ asOf }),
+      'reports:tb': (_e, year) => db.trialBalance({ year }),
+      'reports:cf': (_e, year) => db.cashFlow({ year }),
+      'customers:list': (_e, f) => db.listCustomers(f || {}),
+      'customers:get': (_e, id) => db.getCustomer(id),
+      'vendors:list': (_e, f) => db.listVendors(f || {}),
       'invoices:list': (_e, f) => db.listInvoices(f || {}),
       'invoices:get': (_e, id) => db.getInvoice(id),
-      'invoices:create': (_e, p) => db.createInvoice(p),
-      'tax:get': (_e, year) => db.getTaxPrep(year),
-      'tax:updateProfile': (_e, payload) => db.updateTaxProfile(payload || {}),
-      'tax:updateFiling': (_e, id, status) => db.updateTaxFilingStatus(id, status),
+      'expenses:list': (_e, f) => db.listExpenses(f || {}),
+      'crm:stages': () => db.crmStages(),
+      'crm:products:list': (_e, f) => db.listProducts(f || {}),
+      'crm:deals:list': (_e, f) => db.listDeals(f || {}),
+      'crm:quotes:list': (_e, f) => db.listQuotes(f || {}),
+      'work:members:list': (_e, f) => db.listMembers(f || {}),
+      'work:engagements:list': (_e, f) => db.listEngagements(f || {}),
+      'work:time:list': (_e, f) => db.listTime(f || {}),
+      'company:get': () => db.getCompanyProfile(),
+      'settings:links': () => db.listLinkedDatabases(),
+      'tax:get': (_e, year) => db.getTaxAccounting(year),
+      'tax:preview': (_e, p) => db.franchisePreview(p?.revenue, p?.cogs, p?.compensation),
+      'tax:updateProfile': (_e, payload) => db.updateEntityProfile(payload || {}),
+      'tax:updateCompliance': (_e, id, status) => db.updateComplianceItem(id, status),
       'export:excel': async () => ({ canceled: true }),
       'db:path': () => db.getDatabasePath(),
+      'settings:backupState': () => ({ status_label: 'Local only', remote_enabled: 0 }),
     };
     Object.entries(handlers).forEach(([c, fn]) => ipcMain.handle(c, fn));
 
-    let client = db.listClients({})[0];
+    db.updateCompanyProfile({
+      legal_name: 'Tax Prep Co',
+      address_line1: '1 Main St',
+      city: 'Austin',
+      state: 'TX',
+      setup_complete: true,
+    });
+    let client = db.listCustomers({})[0];
     if (!client) {
-      client = db.createClient({
+      client = db.createCustomer({
         name: 'Tax Prep Co',
-        contact: 'tax@example.com',
-        address: 'Austin, TX',
-        pipeline_stage: 'active',
-        notes: '',
+        email: 'tax@example.com',
       });
     }
     if (!db.listInvoices({}).length) {
       db.createInvoice({
-        client_id: client.id,
+        customer_id: client.id,
         issue_date: `${new Date().getFullYear()}-03-01`,
         status: 'paid',
         notes: 'Tax proof',
@@ -80,6 +98,11 @@ app
       `document.querySelector('.tab[data-tab="tax"]').click(); true`,
       true
     );
+    await sleep(800);
+    await win.webContents.executeJavaScript(
+      `document.querySelector('#subnav [data-sub="compliance"]').click(); true`,
+      true
+    );
     await sleep(1200);
 
     const ui = await win.webContents.executeJavaScript(
@@ -98,14 +121,14 @@ app
       true
     );
 
-    const prep = db.getTaxPrep(new Date().getFullYear());
+    const prep = db.getTaxAccounting(new Date().getFullYear());
     const payload = {
       ui,
       books: prep.books,
-      filingKeys: prep.filings.map((f) => f.filing_key),
+      filingKeys: (prep.calendar || []).map((f) => f.item_key),
       franchiseUnder: prep.franchise.underThreshold,
       seTotal: prep.selfEmployment.total,
-      hasPir: prep.filings.some((f) => f.filing_key === 'tx_pir'),
+      hasPir: (prep.calendar || []).some((f) => f.item_key === 'tx_pir'),
       ok:
         ui.hasTaxTab &&
         ui.hasDisclaimer &&
@@ -113,8 +136,8 @@ app
         ui.hasFranchise &&
         ui.hasSE &&
         ui.hasRecords &&
-        prep.filings.some((f) => f.filing_key === 'tx_pir') &&
-        prep.filings.some((f) => f.filing_key === 'federal_income'),
+        (prep.calendar || []).some((f) => f.item_key === 'tx_pir') &&
+        (prep.calendar || []).some((f) => f.item_key === 'federal_return'),
     };
     fs.writeFileSync(out, JSON.stringify(payload, null, 2));
     console.log(JSON.stringify(payload, null, 2));

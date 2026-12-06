@@ -17,19 +17,23 @@ app
     await db.initDatabase(path.join(app.getPath('userData'), 'pdf-preview-proof-db'));
 
     const map = {
+      'dashboard:get': (_e, year) => db.dashboard(year),
+      'accounts:list': (_e, opts) => db.listAccounts(opts || {}),
+      'journal:list': (_e, f) => db.listJournalEntries(f || {}),
+      'customers:list': (_e, f) => db.listCustomers(f || {}),
+      'customers:get': (_e, id) => db.getCustomer(id),
+      'vendors:list': (_e, f) => db.listVendors(f || {}),
       'expenses:list': (_e, f) => db.listExpenses(f || {}),
-      'expenses:categories': () => db.getExpenseCategories(),
-      'clients:list': (_e, f) => db.listClients(f || {}),
-      'clients:get': (_e, id) => db.getClient(id),
-      'clients:crm': (_e, id) => db.getClientCrm(id),
-      'clients:create': (_e, p) => db.createClient(p),
-      'clients:update': (_e, id, p) => db.updateClient(id, p),
-      'clients:delete': (_e, id) => db.deleteClient(id),
-      'clients:addNote': (_e, id, b) => db.addClientNote(id, b),
-      'clients:addFollowup': (_e, id, p) => db.addClientFollowup(id, p),
-      'clients:completeFollowup': (_e, id) => db.completeClientFollowup(id),
-      'clients:addActivity': (_e, id, p) => db.addClientActivity(id, p),
-      'clients:openFollowups': () => db.listOpenFollowups(),
+      'crm:stages': () => db.crmStages(),
+      'crm:products:list': (_e, f) => db.listProducts(f || {}),
+      'crm:deals:list': (_e, f) => db.listDeals(f || {}),
+      'crm:quotes:list': (_e, f) => db.listQuotes(f || {}),
+      'work:members:list': (_e, f) => db.listMembers(f || {}),
+      'work:engagements:list': (_e, f) => db.listEngagements(f || {}),
+      'work:time:list': (_e, f) => db.listTime(f || {}),
+      'company:get': () => db.getCompanyProfile(),
+      'settings:links': () => db.listLinkedDatabases(),
+      'settings:backupState': () => ({ status_label: 'Local only', remote_enabled: 0 }),
       'invoices:list': (_e, f) => db.listInvoices(f || {}),
       'invoices:get': (_e, id) => db.getInvoice(id),
       'invoices:create': (_e, p) => db.createInvoice(p),
@@ -49,21 +53,25 @@ app
     };
     Object.entries(map).forEach(([c, fn]) => ipcMain.handle(c, fn));
 
-    let client = db.listClients({})[0];
+    db.updateCompanyProfile({
+      legal_name: 'PDF Preview Co',
+      address_line1: '1 Preview Lane',
+      city: 'Austin',
+      state: 'TX',
+      setup_complete: true,
+    });
+    let client = db.listCustomers({})[0];
     if (!client) {
-      client = db.createClient({
+      client = db.createCustomer({
         name: 'PDF Preview Co',
-        contact: 'preview@example.com',
-        address: '1 Preview Lane',
-        pipeline_stage: 'active',
-        notes: '',
+        email: 'preview@example.com',
       });
     }
 
     let invoice = db.listInvoices({})[0];
     if (!invoice) {
       invoice = db.createInvoice({
-        client_id: client.id,
+        customer_id: client.id,
         issue_date: new Date().toISOString().slice(0, 10),
         status: 'sent',
         notes: 'Preview proof invoice',
@@ -87,7 +95,7 @@ app
     await sleep(1200);
 
     await win.webContents.executeJavaScript(
-      `document.querySelector('.tab[data-tab="invoices"]').click(); true`,
+      `document.querySelector('.tab[data-tab="books"]').click(); document.querySelector('#subnav [data-sub="invoices"]')?.click(); true`,
       true
     );
     await sleep(800);

@@ -55,22 +55,40 @@ app
     );
 
     await db.initDatabase(path.join(app.getPath('userData'), 'proof-typing-db'));
+    db.updateCompanyProfile({
+      legal_name: 'Typing Co',
+      address_line1: '1 Main St',
+      city: 'Austin',
+      state: 'TX',
+      setup_complete: true,
+    });
+    db.createCustomer({ name: 'Proof Co', email: 'proof@example.com', contact: 'Pat' });
     const map = {
-      'expenses:list': (_e, f) => db.listExpenses(f || {}),
-      'expenses:categories': () => db.getExpenseCategories(),
-      'clients:list': (_e, f) => db.listClients(f || {}),
-      'clients:get': (_e, id) => db.getClient(id),
-      'clients:crm': (_e, id) => db.getClientCrm(id),
-      'clients:create': (_e, p) => db.createClient(p),
-      'clients:update': (_e, id, p) => db.updateClient(id, p),
-      'clients:delete': (_e, id) => db.deleteClient(id),
-      'clients:addNote': (_e, id, b) => db.addClientNote(id, b),
-      'clients:addFollowup': (_e, id, p) => db.addClientFollowup(id, p),
-      'clients:completeFollowup': (_e, id) => db.completeClientFollowup(id),
-      'clients:addActivity': (_e, id, p) => db.addClientActivity(id, p),
-      'clients:openFollowups': () => db.listOpenFollowups(),
+      'dashboard:get': (_e, year) => db.dashboard(year),
+      'accounts:list': (_e, opts) => db.listAccounts(opts || {}),
+      'journal:list': (_e, f) => db.listJournalEntries(f || {}),
+      'customers:list': (_e, f) => db.listCustomers(f || {}),
+      'customers:get': (_e, id) => db.getCustomer(id),
+      'customers:update': (_e, id, p) => db.updateCustomer(id, p || {}),
+      'vendors:list': (_e, f) => db.listVendors(f || {}),
       'invoices:list': (_e, f) => db.listInvoices(f || {}),
-      'invoices:get': (_e, id) => db.getInvoice(id),
+      'expenses:list': (_e, f) => db.listExpenses(f || {}),
+      'crm:stages': () => db.crmStages(),
+      'crm:products:list': (_e, f) => db.listProducts(f || {}),
+      'crm:deals:list': (_e, f) => db.listDeals(f || {}),
+      'crm:quotes:list': (_e, f) => db.listQuotes(f || {}),
+      'crm:activities:list': (_e, f) => db.listActivities(f || {}),
+      'crm:activities:create': (_e, p) => db.createActivity(p || {}),
+      'crm:activities:complete': (_e, id) => db.completeActivity(id),
+      'workLogs:list': (_e, f) => db.listWorkLogs(f || {}),
+      'work:members:list': (_e, f) => db.listMembers(f || {}),
+      'work:engagements:list': (_e, f) => db.listEngagements(f || {}),
+      'work:time:list': (_e, f) => db.listTime(f || {}),
+      'company:get': () => db.getCompanyProfile(),
+      'settings:links': () => db.listLinkedDatabases(),
+      'settings:backupState': () => ({ status_label: 'Local only', remote_enabled: 0 }),
+      'contracts:list': (_e, f) => db.listContracts(f || {}),
+      'contracts:reminders': () => db.listContractReminders(),
       'export:excel': async () => ({ canceled: true }),
       'db:path': () => db.getDatabasePath(),
     };
@@ -99,8 +117,10 @@ app
     );
     step(log, 'inAppModalApi', hasNativePromptFns);
 
-    await js(win, `document.querySelector('.tab[data-tab="clients"]').click(); true`);
+    await js(win, `document.querySelector('.tab[data-tab="sales"]').click(); true`);
     await sleep(700);
+    await js(win, `document.querySelector('#subnav [data-sub="customers"]')?.click(); true`);
+    await sleep(400);
 
     const hasItem = await js(win, `!!document.querySelector('.list-item')`);
     if (hasItem) {
@@ -114,8 +134,18 @@ app
       );
     }
     await sleep(1200);
+    await js(win, `document.getElementById('detail-edit')?.click(); true`);
+    await sleep(200);
+    await js(
+      win,
+      `(() => { const el = document.getElementById('d-contact'); el.readOnly = false; el.value=''; el.focus(); return document.activeElement.id; })()`
+    );
+    await typeText(win, 'detailOK');
+    await sleep(100);
+    await js(win, `document.querySelector('[data-customer-pane="notes"]').click(); true`);
+    await sleep(200);
 
-    const hasNote = await js(win, `!!document.getElementById('crm-note-body')`);
+    const hasNote = await js(win, `!!document.getElementById('c-act-body')`);
     step(log, 'hasNote', hasNote);
     if (!hasNote) throw new Error('CRM note field missing');
 
@@ -135,30 +165,23 @@ app
 
     await js(
       win,
-      `(() => { const el = document.getElementById('crm-note-body'); el.value=''; el.focus(); return document.activeElement.id; })()`
+      `(() => { const el = document.getElementById('c-act-body'); el.value=''; el.focus(); return document.activeElement.id; })()`
     );
     await typeText(win, 'NoteStickFinal');
     await sleep(150);
 
     await js(
       win,
-      `(() => { const el = document.getElementById('crm-followup-title'); el.value=''; el.focus(); return document.activeElement.id; })()`
+      `(() => { const el = document.getElementById('c-act-subject'); el.value=''; el.focus(); return document.activeElement.id; })()`
     );
     await win.webContents.insertText('FollowStickFinal');
     await sleep(100);
 
-    await js(
-      win,
-      `(() => { const el = document.getElementById('d-contact'); el.value=''; el.focus(); return document.activeElement.id; })()`
-    );
-    await typeText(win, 'detailOK');
-    await sleep(150);
-
     const typed = await js(
       win,
       `({
-        note: document.getElementById('crm-note-body').value,
-        follow: document.getElementById('crm-followup-title').value,
+        note: document.getElementById('c-act-body').value,
+        follow: document.getElementById('c-act-subject').value,
         contact: document.getElementById('d-contact').value,
         hasFocus: document.hasFocus(),
         noAlertCalls: true
@@ -166,14 +189,14 @@ app
     );
     step(log, 'typed', typed);
 
-    await js(win, `document.getElementById('crm-note-save').click(); true`);
+    await js(win, `document.getElementById('c-act-save').click(); true`);
     await sleep(1000);
-    const savedNotes = await js(win, `document.getElementById('crm-notes-list').innerText`);
+    const savedNotes = await js(win, `document.getElementById('customer-activity-list').innerText`);
     step(log, 'savedNotes', savedNotes);
 
     // Validation uses in-app modal, not alert
-    await js(win, `document.getElementById('crm-note-body').value=''; true`);
-    await js(win, `document.getElementById('crm-note-save').click(); true`);
+    await js(win, `document.getElementById('c-act-body').value=''; document.getElementById('c-act-subject').value=''; true`);
+    await js(win, `document.getElementById('c-act-save').click(); true`);
     await sleep(300);
     const validationModal = await js(
       win,
@@ -188,11 +211,11 @@ app
 
     await js(
       win,
-      `(() => { const el = document.getElementById('crm-note-body'); el.value=''; el.focus(); return true; })()`
+      `(() => { const el = document.getElementById('c-act-body'); el.value=''; el.focus(); return true; })()`
     );
     await typeText(win, 'StillWorks');
     await sleep(150);
-    const afterValidation = await js(win, `document.getElementById('crm-note-body').value`);
+    const afterValidation = await js(win, `document.getElementById('c-act-body').value`);
     step(log, 'afterValidation', afterValidation);
 
     const summary = {
@@ -208,6 +231,10 @@ app
     step(log, 'summary', summary);
     fs.writeFileSync(out, JSON.stringify({ summary, log }, null, 2));
     console.log(JSON.stringify(summary, null, 2));
+    if (!summary.allOk) {
+      app.exit(1);
+      return;
+    }
     app.quit();
   })
   .catch((error) => {
