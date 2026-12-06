@@ -9,7 +9,8 @@
     "start": "electron .",
     "dev": "electron .",
     "build:win": "electron-builder --win portable --x64",
-    "dist": "electron-builder --win portable --x64"
+    "build:installer": "electron-builder --win nsis --x64",
+    "dist": "electron-builder --win nsis portable --x64"
   },
   "keywords": [
     "accounting",
@@ -48,13 +49,30 @@
     "win": {
       "target": [
         {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
           "target": "portable",
           "arch": [
             "x64"
           ]
         }
-      ],
-      "artifactName": "LedgerLocal-${version}-portable.exe"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Ledger Local",
+      "uninstallDisplayName": "Ledger Local",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "LedgerLocal-${version}-Setup.exe"
     },
     "portable": {
       "artifactName": "LedgerLocal-${version}-portable.exe"

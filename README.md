@@ -20,7 +20,9 @@ Simple free desktop accounting MVP for Windows. Track expenses and invoices offl
 
 ## Run (Windows exe)
 
-Double-click:
+Install on another Windows PC with `LedgerLocal-1.0.0-Setup.exe` (NSIS). It adds a Start menu and desktop shortcut and does not delete the books on uninstall.
+
+Double-click the portable app with no install:
 
 - `C:\Users\andre\Desktop\LedgerLocal-1.0.0-portable.exe`
 - or `dist\LedgerLocal-1.0.0-portable.exe`
@@ -33,7 +35,7 @@ npm install
 npm start
 ```
 
-Rebuild the portable exe with `npm run build:win`.
+Rebuild the portable exe with `npm run build:win`. Build the installer with `npm run build:installer` (`dist\LedgerLocal-1.0.0-Setup.exe`).
 
 ## Data location
 
