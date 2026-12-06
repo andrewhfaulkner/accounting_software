@@ -70,14 +70,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .cash-bars {
   display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px;
-  align-items: end; height: 168px;
+  align-items: stretch; height: 214px;
 }
-.cash-col { display: flex; flex-direction: column; align-items: center; height: 100%; gap: 4px; }
-.cash-pair { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 3px; min-height: 0; }
-.cash-in, .cash-out { width: 42%; border-radius: 5px 5px 2px 2px; min-height: 0; }
-.cash-in { background: #1f6b4a; }
-.cash-out { background: #c47b4a; }
-.cash-col span { font-size: 0.68rem; color: var(--muted); }
+.cash-col { display: flex; flex-direction: column; align-items: center; height: 100%; gap: 4px; min-width: 0; }
+.cash-net-plot { flex: 1; width: 100%; display: flex; flex-direction: column; min-height: 0; }
+.cash-net-half { flex: 1; width: 100%; display: flex; justify-content: center; min-height: 0; }
+.cash-net-half.up { align-items: flex-end; box-shadow: inset 0 -1px 0 #c5cdc6; }
+.cash-net-half.down { align-items: flex-start; }
+.cash-net { width: 46%; min-height: 0; }
+.cash-net.positive { background: #1f6b4a; border-radius: 5px 5px 1px 1px; }
+.cash-net.negative { background: #c47b4a; border-radius: 1px 1px 5px 5px; }
+.cash-col span { font-size: 0.68rem; color: var(--muted); max-width: 100%; }
+.cash-net-figure { font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cash-net-figure.positive { color: #1f6b4a; }
+.cash-net-figure.negative { color: #c47b4a; }
 .line-chart { width: 100%; height: auto; display: block; }
 .line-chart text, .donut-chart text { font-family: var(--font); }
 .analytics { display: flex; flex-direction: column; gap: 12px; margin: 4px 0 16px; }
@@ -187,8 +193,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
   box-shadow: none;
   padding: 0;
 }
-.detail-card.dashboard-wide .cash-in,
-.detail-card.dashboard-wide .cash-out { width: 46%; }
 .invoice-status-field {
   display: flex;
   flex-direction: column;

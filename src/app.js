@@ -648,31 +648,34 @@ function chartLegend(items) {
 
 function cashFlowChart(months) {
   const rows = months || [];
-  const max = Math.max(1, ...rows.map((month) => Math.max(Number(month.cashIn) || 0, Number(month.cashOut) || 0)));
+  const nets = rows.map((month) => Number(month.cash) || 0);
+  const max = Math.max(1, ...nets.map((value) => Math.abs(value)));
   const cols = rows
     .map((month) => {
       const cashIn = Number(month.cashIn) || 0;
       const cashOut = Number(month.cashOut) || 0;
       const net = Number(month.cash) || 0;
-      const inHeight = cashIn ? Math.max(2, Math.round((cashIn / max) * 100)) : 0;
-      const outHeight = cashOut ? Math.max(2, Math.round((cashOut / max) * 100)) : 0;
-      return `<div class="cash-col" title="${escapeHtml(month.label)} in ${money.format(cashIn)} · out ${money.format(cashOut)} · net ${money.format(net)}">
-        <div class="cash-pair">
-          <div class="cash-in" style="height:${inHeight}%"></div>
-          <div class="cash-out" style="height:${outHeight}%"></div>
+      const height = net ? Math.max(2, Math.round((Math.abs(net) / max) * 100)) : 0;
+      const direction = net > 0 ? 'positive' : net < 0 ? 'negative' : '';
+      const bar = height ? `<div class="cash-net ${direction}" style="height:${height}%"></div>` : '';
+      return `<div class="cash-col" title="${escapeHtml(`${month.label} net ${money.format(net)} · in ${money.format(cashIn)} · out ${money.format(cashOut)}`)}">
+        <div class="cash-net-plot">
+          <div class="cash-net-half up">${net > 0 ? bar : ''}</div>
+          <div class="cash-net-half down">${net < 0 ? bar : ''}</div>
         </div>
         <span>${escapeHtml(month.label)}</span>
+        <span class="cash-net-figure ${direction}">${escapeHtml(compactMoney(net))}</span>
       </div>`;
     })
     .join('');
   return `<div class="chart chart-card">
-    <h3>Cash flow</h3>
+    <h3>Net cash flow</h3>
     ${chartLegend([
-      { label: 'Cash in', color: '#1f6b4a' },
-      { label: 'Cash out', color: '#c47b4a' },
+      { label: 'Net inflow', color: '#1f6b4a' },
+      { label: 'Net outflow', color: '#c47b4a' },
     ])}
-    <div class="cash-bars">${cols}</div>
-    <p class="muted">Cash in and cash out on the Cash account. Net for the month is in and out combined.</p>
+    <div class="cash-bars" role="img" aria-label="Net cash flow by month">${cols}</div>
+    <p class="muted">Net cash flow on the Cash account is cash in minus cash out. Bars rise above the line for a net inflow and drop below it for a net outflow.</p>
   </div>`;
 }
 
