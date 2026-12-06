@@ -59,6 +59,7 @@ async function createWindow() {
     height: 860,
     minWidth: 1024,
     minHeight: 680,
+    show: false,
     title: 'Ledger Local',
     backgroundColor: '#f3f1ec',
     webPreferences: {
@@ -67,6 +68,11 @@ async function createWindow() {
       nodeIntegration: false,
       spellcheck: true,
     },
+  });
+  mainWindow.once('ready-to-show', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.maximize();
+    mainWindow.show();
   });
   mainWindow.loadFile(path.join(__dirname, '..', 'src', 'index.html'));
   mainWindow.on('focus', () => {
