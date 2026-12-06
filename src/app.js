@@ -703,13 +703,20 @@ function renderCustomerDetail(row) {
   let accounts = (row?.accounts || []).map((a) => ({ ...a }));
   if (!accounts.length) accounts = [{ label: '', account_number: row?.account_number || '', account_type: 'billing', payment_method: '', is_default: true }];
 
-  $('detail-root').innerHTML = detailShell(
-    isNew ? 'New customer' : escapeHtml(row.name),
-    `${customerPipelineHtml(row)}
-     <button type="button" class="btn ghost" id="detail-notes">Notes & interactions</button>
-     ${isNew ? '' : '<button type="button" class="btn danger" id="detail-delete">Delete</button>'}
-     <button type="button" class="btn primary" id="detail-save">Save</button>`,
-    `<div class="customer-subtabs" role="tablist" aria-label="Customer">
+  let customerEditing = isNew;
+  $('detail-root').innerHTML = `<div class="detail-card customer-profile">
+    <div class="detail-header customer-header">
+      <div class="customer-title-block">
+        <h2>${isNew ? 'New customer' : escapeHtml(row.name)}</h2>
+        <div class="customer-record-actions">
+          ${isNew ? '' : '<button type="button" class="btn ghost" id="detail-edit">Edit</button>'}
+          <button type="button" class="btn primary${isNew ? '' : ' hidden'}" id="detail-save">Save</button>
+          ${isNew ? '' : '<button type="button" class="btn danger hidden" id="detail-delete">Delete</button>'}
+        </div>
+      </div>
+      ${customerPipelineHtml(row)}
+    </div>
+    <div class="customer-subtabs" role="tablist" aria-label="Customer">
       <button type="button" class="subtab active" data-customer-pane="basic">Basic information</button>
       <button type="button" class="subtab" data-customer-pane="notes">Notes & interactions</button>
     </div>
@@ -755,25 +762,49 @@ function renderCustomerDetail(row) {
     </div>
     <div id="customer-pane-notes" class="hidden">
       <label class="field full">Profile notes<textarea id="d-notes" rows="3">${escapeHtml(row?.notes || '')}</textarea></label>
-      <h3 class="section-title">Add an interaction</h3>
+      <div id="customer-activity-list" class="activity-list"></div>
+      <h3 class="section-title">Add New Note</h3>
       <div class="field-grid">
         <label class="field">Type<select id="c-act-type"><option value="note">Note</option><option value="call">Call</option><option value="email">Email</option><option value="meeting">Meeting</option><option value="task">Task</option></select></label>
         <label class="field">Due<input id="c-act-due" type="date" /></label>
         <label class="field full">Subject<input id="c-act-subject" /></label>
         <label class="field full">What happened<textarea id="c-act-body" rows="3"></textarea></label>
       </div>
-      <button type="button" class="btn ghost" id="c-act-save">Save interaction</button>
-      <div id="customer-activity-list" class="activity-list"></div>
-    </div>`
-  );
+      <button type="button" class="btn ghost" id="c-act-save">Add New Note</button>
+    </div>
+  </div>`;
 
   const contactsRoot = $('d-contacts');
   const accountsRoot = $('d-accounts');
+  function applyCustomerEditing() {
+    const lock = !customerEditing;
+    $('customer-pane-basic').querySelectorAll('input, textarea, select').forEach((el) => {
+      const textual = el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'hidden'].includes(el.type));
+      if (textual) {
+        el.readOnly = lock;
+        el.disabled = false;
+      } else if (el.type !== 'hidden') {
+        el.disabled = lock;
+      }
+    });
+    const profileNotes = $('d-notes');
+    if (profileNotes) profileNotes.readOnly = lock;
+    $('add-contact').classList.toggle('hidden', lock);
+    $('add-account').classList.toggle('hidden', lock);
+    $('customer-pane-basic').querySelectorAll('[data-remove-contact], [data-remove-account]').forEach((btn) => {
+      btn.classList.toggle('hidden', lock);
+    });
+    $('detail-edit')?.classList.toggle('hidden', customerEditing);
+    $('detail-save').classList.toggle('hidden', !customerEditing);
+    $('detail-delete')?.classList.toggle('hidden', !customerEditing);
+  }
   function renderContacts() {
     contactsRoot.innerHTML = contacts.map((c, i) => contactRowHtml(c, i)).join('') || '<p class="muted">No contacts yet.</p>';
+    applyCustomerEditing();
   }
   function renderAccounts() {
     accountsRoot.innerHTML = accounts.map((a, i) => accountRowHtml(a, i)).join('') || '<p class="muted">No accounts yet.</p>';
+    applyCustomerEditing();
   }
   function syncContactsFromDom() {
     contacts = readRepeatRows(contactsRoot, 'data-contact-row');
@@ -820,7 +851,10 @@ function renderCustomerDetail(row) {
   document.querySelectorAll('[data-customer-pane]').forEach((button) => {
     button.addEventListener('click', () => showCustomerPane(button.dataset.customerPane));
   });
-  $('detail-notes').addEventListener('click', () => showCustomerPane('notes'));
+  $('detail-edit')?.addEventListener('click', () => {
+    customerEditing = true;
+    applyCustomerEditing();
+  });
 
   async function renderInteractions() {
     const list = $('customer-activity-list');

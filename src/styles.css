@@ -236,6 +236,21 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .pipeline-progress .labels span.current { color: var(--ink); font-weight: 700; }
 .pipeline-progress .meta { margin-top: 2px; font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.customer-header { align-items: center; width: 100%; }
+.customer-title-block {
+  display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto;
+}
+.customer-title-block h2 {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.customer-record-actions { display: flex; gap: 8px; flex: 0 0 auto; }
+.customer-header .pipeline-progress { margin-left: auto; }
+.customer-profile input[readonly],
+.customer-profile textarea[readonly] {
+  background: #f6f5f1; color: var(--ink);
+}
+.customer-profile select:disabled,
+.customer-profile input:disabled { color: var(--ink); opacity: 1; }
 .customer-subtabs { display: flex; gap: 6px; margin: 0 0 14px; }
 .customer-subtabs .subtab {
   border: 1px solid transparent; background: transparent; padding: 6px 12px;
@@ -246,6 +261,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .activity-card { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 
 @media (max-width: 1100px) {
+  .customer-header { flex-wrap: wrap; }
+  .customer-header .pipeline-progress { margin-left: auto; }
   .workspace { grid-template-columns: 1fr; }
   .list-pane { max-height: 36vh; }
   .stat-row { grid-template-columns: 1fr; }
