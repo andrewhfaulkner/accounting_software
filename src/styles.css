@@ -307,6 +307,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .logo-actions { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; max-width: 360px; }
 .settings-path { display: block; margin-top: 4px; word-break: break-all; }
+.link-db-form { margin: 12px 0; }
+.link-db-form .field-grid { margin-top: 10px; }
+.link-db-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .repeat-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 10px; }
 .repeat-row {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)) auto;

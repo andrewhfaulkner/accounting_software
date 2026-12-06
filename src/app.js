@@ -263,6 +263,46 @@ function askSaveOrExit(message) {
 }
 
 let pendingNewCustomer = null;
+let pendingDatabaseLink = null;
+
+function stashLinkDraft() {
+  if (!pendingDatabaseLink || !$('link-name')) return;
+  pendingDatabaseLink.name = $('link-name').value;
+  pendingDatabaseLink.url = $('link-url').value;
+  pendingDatabaseLink.port = $('link-port').value;
+  pendingDatabaseLink.connector = $('link-connector').value;
+}
+
+function linkedConnectionLine(link) {
+  const url = String(link.db_url || '').trim();
+  const connector = String(link.connector || '').trim();
+  const hasPort = link.port !== null && link.port !== undefined && link.port !== '';
+  if (!url && !connector && !hasPort) return '';
+  const endpoint = hasPort ? `${url}:${link.port}` : url;
+  const bits = [];
+  if (endpoint) bits.push(escapeHtml(endpoint));
+  if (connector) bits.push(`Connector ${escapeHtml(connector)}`);
+  return `<div class="meta">${bits.join(' · ')}</div>`;
+}
+
+function linkDatabaseForm(pending) {
+  return `<form id="link-db-form" class="record-card link-db-form">
+    <strong>External database</strong>
+    <p class="muted">Database URL, port, and connector are saved with this link.</p>
+    <div class="field-grid">
+      <label class="field">Name<input id="link-name" value="${escapeHtml(pending.name || '')}" autocomplete="off" /></label>
+      <label class="field">Database URL<input id="link-url" value="${escapeHtml(pending.url || '')}" placeholder="db.example.com" autocomplete="off" /></label>
+      <label class="field">Port<input id="link-port" type="number" min="1" max="65535" step="1" value="${escapeHtml(pending.port || '')}" inputmode="numeric" /></label>
+      <label class="field">Connector<input id="link-connector" value="${escapeHtml(pending.connector || '')}" placeholder="postgres" autocomplete="off" /></label>
+    </div>
+    <div class="muted">File</div>
+    <strong class="settings-path">${escapeHtml(pending.path || '')}</strong>
+    <div class="link-db-actions">
+      <button type="button" class="btn ghost" id="link-cancel">Cancel</button>
+      <button type="submit" class="btn primary">Save link</button>
+    </div>
+  </form>`;
+}
 let leavingNewCustomer = false;
 async function confirmLeaveNewCustomer() {
   if (!pendingNewCustomer) return true;
@@ -2165,6 +2205,7 @@ async function renderSettings() {
             <div>
               <strong>${escapeHtml(link.name)}</strong>
               <div class="settings-path">${escapeHtml(link.path)}</div>
+              ${linkedConnectionLine(link)}
               <div class="meta">Last backup ${escapeHtml(formatBackupTime(link.last_backup_at))}</div>
             </div>
             <div class="detail-actions">
@@ -2180,8 +2221,9 @@ async function renderSettings() {
     `<button type="button" class="btn ghost" id="settings-link">Link database</button>
      <button type="button" class="btn ghost" id="settings-new">New backup file</button>
      <button type="button" class="btn primary" id="settings-backup-all">Back up books</button>`,
-    `<p class="muted">Local books stay in the SQLite file on this computer. A linked database is another SQLite file. Back up copies the current books into that file.</p>
+    `<p class="muted">Local books stay in the SQLite file on this computer. A linked database is another SQLite file, saved with its database URL, port, and connector. Back up copies the current books into that file.</p>
      <div class="record-card"><div class="muted">Local books</div><strong class="settings-path">${escapeHtml(booksPath)}</strong></div>
+     ${pendingDatabaseLink ? linkDatabaseForm(pendingDatabaseLink) : ''}
      <h3 class="section-title">Linked databases</h3>
      <div class="line-items" id="settings-links">${rows}</div>`
   );
@@ -2190,14 +2232,21 @@ async function renderSettings() {
     if (!chosen || chosen.canceled || !chosen.path) return;
     const base = chosen.path.split(/[/\\]/).pop() || 'Backup';
     const suggested = base.replace(/\.(sqlite3?|db)$/i, '') || 'Backup';
-    const name = await askText('Name this linked database', suggested);
-    if (!name) return;
-    await window.api.settings.link({ name, path: chosen.path });
+    const draft = pendingDatabaseLink || {};
+    pendingDatabaseLink = {
+      path: chosen.path,
+      name: String(draft.name || '').trim() ? draft.name : suggested,
+      url: draft.url || '',
+      port: draft.port || '',
+      connector: draft.connector || '',
+    };
     await renderSettings();
+    $('link-url').focus();
   }
 
   $('settings-link').addEventListener('click', async () => {
     try {
+      stashLinkDraft();
       await linkChosen(await window.api.settings.pick());
     } catch (error) {
       await notify(error.message);
@@ -2205,12 +2254,57 @@ async function renderSettings() {
   });
   $('settings-new').addEventListener('click', async () => {
     try {
+      stashLinkDraft();
       await linkChosen(await window.api.settings.pickNew());
     } catch (error) {
       await notify(error.message);
     }
   });
+  if ($('link-db-form')) {
+    $('link-cancel').addEventListener('click', async () => {
+      pendingDatabaseLink = null;
+      await renderSettings();
+    });
+    $('link-db-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const draft = pendingDatabaseLink;
+      if (!draft?.path) return;
+      const name = $('link-name').value.trim();
+      const url = $('link-url').value.trim();
+      const port = $('link-port').value.trim();
+      const connector = $('link-connector').value.trim();
+      pendingDatabaseLink = { ...draft, name, url, port, connector };
+      if (!name) {
+        await notify('Name this linked database');
+        $('link-name').focus();
+        return;
+      }
+      if (!url) {
+        await notify('Enter a database URL');
+        $('link-url').focus();
+        return;
+      }
+      if (!/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+        await notify('Enter a port from 1 to 65535');
+        $('link-port').focus();
+        return;
+      }
+      if (!connector) {
+        await notify('Enter a connector');
+        $('link-connector').focus();
+        return;
+      }
+      try {
+        await window.api.settings.link({ name, path: draft.path, url, port: Number(port), connector });
+        pendingDatabaseLink = null;
+        await renderSettings();
+      } catch (error) {
+        await notify(error.message);
+      }
+    });
+  }
   $('settings-backup-all').addEventListener('click', async () => {
+    stashLinkDraft();
     if (!links.length) {
       await notify('Link a database before backing up.');
       return;
@@ -2229,6 +2323,7 @@ async function renderSettings() {
     }
   });
   $('settings-links').addEventListener('click', async (event) => {
+    stashLinkDraft();
     const backupId = event.target.dataset.backupLink;
     const removeId = event.target.dataset.removeLink;
     if (!backupId && !removeId) return;

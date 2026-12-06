@@ -466,10 +466,16 @@ function migrate() {
       name TEXT NOT NULL,
       path TEXT NOT NULL UNIQUE,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      last_backup_at TEXT
+      last_backup_at TEXT,
+      db_url TEXT NOT NULL DEFAULT '',
+      port INTEGER,
+      connector TEXT NOT NULL DEFAULT ''
     );
   `);
 
+  ensureColumn('linked_databases', 'db_url', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('linked_databases', 'port', 'INTEGER');
+  ensureColumn('linked_databases', 'connector', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('customer_contacts', 'source', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('customer_contacts', 'owner', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('customer_contacts', 'external_crm_id', "TEXT NOT NULL DEFAULT ''");
@@ -513,9 +519,11 @@ function sameFilePath(left, right) {
   return path.resolve(String(left || '')).toLowerCase() === path.resolve(String(right || '')).toLowerCase();
 }
 
+const LINKED_DATABASE_COLUMNS = 'id, name, path, db_url, port, connector, created_at, last_backup_at';
+
 function linkedDatabaseRow(id) {
   return queryAll(
-    `SELECT id, name, path, created_at, last_backup_at FROM linked_databases WHERE id = ?`,
+    `SELECT ${LINKED_DATABASE_COLUMNS} FROM linked_databases WHERE id = ?`,
     [Number(id)]
   )[0] || null;
 }
@@ -523,11 +531,25 @@ function linkedDatabaseRow(id) {
 function listLinkedDatabases() {
   assertDb();
   return queryAll(
-    `SELECT id, name, path, created_at, last_backup_at FROM linked_databases ORDER BY name, id`
+    `SELECT ${LINKED_DATABASE_COLUMNS} FROM linked_databases ORDER BY name, id`
   );
 }
 
-function linkDatabase({ name, path: filePath } = {}) {
+function externalConnection({ url, port, connector } = {}) {
+  const dbUrl = String(url ?? '').trim();
+  if (!dbUrl) throw new Error('Enter a database URL');
+  if (dbUrl.length > 2048) throw new Error('Database URL is too long');
+  const portText = String(port ?? '').trim();
+  if (!/^[0-9]+$/.test(portText)) throw new Error('Enter a port from 1 to 65535');
+  const portNumber = Number(portText);
+  if (portNumber < 1 || portNumber > 65535) throw new Error('Enter a port from 1 to 65535');
+  const connectorName = String(connector ?? '').trim();
+  if (!connectorName) throw new Error('Enter a connector');
+  if (connectorName.length > 200) throw new Error('Connector name is too long');
+  return { dbUrl, portNumber, connectorName };
+}
+
+function linkDatabase({ name, path: filePath, url, port, connector } = {}) {
   assertDb();
   const rawPath = String(filePath || '').trim();
   if (!rawPath) throw new Error('Choose a database file');
@@ -535,12 +557,21 @@ function linkDatabase({ name, path: filePath } = {}) {
   if (dest === path.parse(dest).root) throw new Error('Choose a database file');
   if (sameFilePath(dest, dbPath)) throw new Error('That file is the open books. Choose a different database.');
   if (fs.existsSync(dest) && fs.statSync(dest).isDirectory()) throw new Error('Choose a database file, not a folder.');
+  const connection = externalConnection({ url, port, connector });
   const label = String(name || '').trim() || path.basename(dest);
   const existing = queryAll(`SELECT id FROM linked_databases WHERE lower(path) = lower(?)`, [dest]);
   if (existing.length) throw new Error('That database is already linked.');
-  db.run(`INSERT INTO linked_databases (name, path, created_at) VALUES (?, ?, datetime('now'))`, [label, dest]);
+  db.run(
+    `INSERT INTO linked_databases (name, path, db_url, port, connector, created_at) VALUES (?, ?, ?, ?, ?, datetime('now'))`,
+    [label, dest, connection.dbUrl, connection.portNumber, connection.connectorName]
+  );
   const id = lastId();
-  audit('linked_database', id, 'linked', dest);
+  audit(
+    'linked_database',
+    id,
+    'linked',
+    `${dest} ${connection.connectorName} ${connection.dbUrl}:${connection.portNumber}`
+  );
   persist();
   return linkedDatabaseRow(id);
 }
