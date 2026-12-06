@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
-  dashboard: () => ipcRenderer.invoke('dashboard:get'),
+  dashboard: (year) => ipcRenderer.invoke('dashboard:get', year),
   accounts: {
     list: (opts) => ipcRenderer.invoke('accounts:list', opts),
     create: (p) => ipcRenderer.invoke('accounts:create', p),

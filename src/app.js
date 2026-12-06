@@ -22,6 +22,7 @@ const state = {
   deals: [],
   stages: [],
   pendingStage: '',
+  subs: { dashboard: 'dashboard', company: 'company', tax: 'reports' },
 };
 
 const uiHooks = {
@@ -309,6 +310,7 @@ function newLabel() {
       accounts: 'New account',
       customers: 'New customer',
       pipeline: 'New deal',
+      kanban: 'New deal',
       products: 'New product',
       vendors: 'New vendor',
       invoices: 'New invoice',
@@ -319,7 +321,7 @@ function newLabel() {
 }
 
 function canCreate() {
-  return ['accounts', 'customers', 'pipeline', 'products', 'vendors', 'invoices', 'expenses', 'ledger'].includes(state.tab);
+  return ['accounts', 'customers', 'pipeline', 'kanban', 'products', 'vendors', 'invoices', 'expenses', 'ledger'].includes(state.tab);
 }
 
 async function exportExcelWorkbook() {
@@ -505,19 +507,37 @@ function showCompanySetup(company) {
   saveBtn.addEventListener('click', onSave);
 }
 
+function barChart(title, months, key, className) {
+  const max = Math.max(1, ...months.map((month) => Math.abs(Number(month[key]) || 0)));
+  const cols = months
+    .map((month) => {
+      const value = Number(month[key]) || 0;
+      const height = Math.max(2, Math.round((Math.abs(value) / max) * 100));
+      return `<div class="chart-col" title="${escapeHtml(month.label)} ${money.format(value)}">
+        <div class="chart-plot"><div class="chart-bar ${className || ''}" style="height:${value ? height : 2}%"></div></div>
+        <span>${escapeHtml(month.label)}</span>
+      </div>`;
+    })
+    .join('');
+  return `<div class="chart"><h3 class="section-title">${escapeHtml(title)}</h3><div class="chart-bars">${cols}</div></div>`;
+}
+
 async function renderDashboard() {
-  const d = state.dashboard || (await window.api.dashboard());
+  const d = state.dashboard || (await window.api.dashboard(state.year));
   state.dashboard = d;
   const company = state.company || (await loadCompanyProfile());
   const companyBanner = company.needs_setup
     ? `<div class="alert-banner warn">Company profile is incomplete. Open the Company tab to finish setup.</div>`
     : `<div class="alert-banner">${escapeHtml(company.display_name)} · ${escapeHtml([company.city, company.state].filter(Boolean).join(', ') || 'Address not set')}</div>`;
+  const months = d.months || [];
   $('detail-root').innerHTML = detailShell(
-    `Dashboard · ${d.year}`,
-    '',
+    `Income & revenue · ${d.year}`,
+    `<label class="muted">Year <input id="graph-year" type="number" min="2020" max="2100" value="${state.year}" style="width:90px" /></label>`,
     `${companyBanner}
+    ${barChart('Revenue by month', months, 'income')}
+    ${barChart('Expenses by month', months, 'expenses', 'expense')}
     ${d.salesTax.nexusAlert ? `<div class="alert-banner warn">Texas remote-seller nexus alert: books revenue at/above $${(d.salesTax.nexusThreshold).toLocaleString()}.</div>` : ''}
-    ${!d.franchiseUnder ? `<div class="alert-banner warn">Franchise no-tax-due threshold may be exceeded — review Compliance.</div>` : ''}
+    ${!d.franchiseUnder ? `<div class="alert-banner warn">Franchise no-tax-due threshold may be exceeded — review Tax → Compliance.</div>` : ''}
     <div class="stat-row">
       <div><div class="muted">Revenue</div><strong>${money.format(d.profitAndLoss.totalIncome)}</strong></div>
       <div><div class="muted">Expenses + COGS</div><strong>${money.format(d.profitAndLoss.totalExpenses + d.profitAndLoss.totalCogs)}</strong></div>
@@ -548,6 +568,11 @@ async function renderDashboard() {
     </div>
     <p class="muted" style="margin-top:16px">Double-entry foundation with Texas tax-accounting helpers. Bank feeds / OCR / full payroll are out of scope for this local build.</p>`
   );
+  $('graph-year').addEventListener('change', async (event) => {
+    state.year = Number(event.target.value) || state.year;
+    state.dashboard = await window.api.dashboard(state.year);
+    await renderDashboard();
+  });
 }
 
 function renderAccountDetail(account) {
@@ -1549,6 +1574,7 @@ function showEmptyDetail() {
 }
 
 async function showSelectedDetail() {
+  syncListPane();
   if (uiHooks.showDetail && (await uiHooks.showDetail())) return;
   if (state.tab === 'dashboard') return renderDashboard();
   if (state.tab === 'company') return renderCompanyProfile();
@@ -1613,9 +1639,9 @@ async function refreshList({ keepSelection = false } = {}) {
   if (window.api.crm) {
     state.stages = await window.api.crm.stages();
     state.products = await window.api.crm.products.list(state.tab === 'products' ? { search: state.search } : {});
-    state.deals = await window.api.crm.deals.list(state.tab === 'pipeline' ? { search: state.search } : {});
+    state.deals = await window.api.crm.deals.list(state.tab === 'pipeline' || state.tab === 'kanban' ? { search: state.search } : {});
   }
-  if (state.tab === 'dashboard') state.dashboard = await window.api.dashboard();
+  if (state.tab === 'dashboard') state.dashboard = await window.api.dashboard(state.year);
   if (state.tab === 'compliance' || state.tab === 'salestax') {
     state.tax = await window.api.tax.get(state.year);
     state.compliance = state.tax.calendar || [];
@@ -1626,12 +1652,70 @@ async function refreshList({ keepSelection = false } = {}) {
   renderList();
 }
 
+const SECTION_SUBS = {
+  dashboard: [
+    ['kanban', 'Kanban'],
+    ['dashboard', 'Income & revenue'],
+  ],
+  company: [
+    ['company', 'Profile'],
+    ['accounts', 'Accounts'],
+    ['products', 'Products'],
+  ],
+  tax: [
+    ['reports', 'Reports'],
+    ['salestax', 'Sales tax'],
+    ['compliance', 'Compliance'],
+  ],
+};
+
+function activeSection() {
+  if (state.tab === 'kanban' || state.tab === 'dashboard') return 'dashboard';
+  if (state.tab === 'company' || state.tab === 'accounts' || state.tab === 'products') return 'company';
+  if (state.tab === 'reports' || state.tab === 'salestax' || state.tab === 'compliance') return 'tax';
+  return state.tab;
+}
+
+function syncListPane() {
+  const workspace = document.querySelector('.workspace');
+  if (!workspace) return;
+  workspace.classList.toggle('list-hidden', state.tab === 'dashboard' || state.tab === 'company');
+}
+
+function renderSubnav() {
+  const nav = $('subnav');
+  const items = SECTION_SUBS[activeSection()];
+  if (!nav) return;
+  if (!items) {
+    nav.classList.add('hidden');
+    nav.innerHTML = '';
+    return;
+  }
+  nav.classList.remove('hidden');
+  nav.innerHTML = items
+    .map(
+      ([id, label]) =>
+        `<button type="button" class="subtab ${state.tab === id ? 'active' : ''}" data-sub="${id}">${label}</button>`
+    )
+    .join('');
+  nav.querySelectorAll('[data-sub]').forEach((button) => {
+    button.addEventListener('click', () => switchTab(button.dataset.sub));
+  });
+}
+
+async function switchSection(section) {
+  const fallback = { dashboard: 'dashboard', company: 'company', tax: 'reports' }[section];
+  await switchTab(state.subs[section] || fallback);
+}
+
 async function switchTab(tab) {
   state.tab = tab;
   state.creating = false;
   state.selectedId = null;
   state.search = '';
-  document.querySelectorAll('.tab').forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === tab));
+  const section = activeSection();
+  if (SECTION_SUBS[section]) state.subs[section] = tab;
+  document.querySelectorAll('.tab').forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === section));
   const newBtn = $('btn-new');
   if (canCreate()) {
     newBtn.classList.remove('hidden');
@@ -1639,6 +1723,8 @@ async function switchTab(tab) {
   } else {
     newBtn.classList.add('hidden');
   }
+  renderSubnav();
+  syncListPane();
   renderToolbar();
   await refreshList();
   if (tab === 'dashboard') state.selectedId = 'overview';
@@ -1652,7 +1738,11 @@ async function switchTab(tab) {
 
 function wireEvents() {
   document.querySelectorAll('.tab').forEach((btn) => {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.tab;
+      if (id === 'dashboard' || id === 'company' || id === 'tax') return switchSection(id);
+      return switchTab(id);
+    });
   });
   $('btn-export').addEventListener('click', exportExcelWorkbook);
   $('btn-new').addEventListener('click', async () => {
@@ -1681,6 +1771,7 @@ async function boot() {
       refreshList,
       showSelectedDetail,
       renderList,
+      switchTab,
       uiHooks,
     });
   }
@@ -1689,7 +1780,7 @@ async function boot() {
     showCompanySetup(company);
     return;
   }
-  await switchTab('dashboard');
+  await switchSection('dashboard');
 }
 
 boot().catch((error) => {

@@ -99,7 +99,7 @@ function handle(channel, fn) {
   ipcMain.handle(channel, fn);
 }
 
-handle('dashboard:get', () => db.dashboard());
+handle('dashboard:get', (_e, year) => db.dashboard(year));
 handle('accounts:list', (_e, opts) => db.listAccounts(opts || {}));
 handle('accounts:create', (_e, p) => db.createAccount(p));
 handle('accounts:update', (_e, id, p) => db.updateAccount(id, p));

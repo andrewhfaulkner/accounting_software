@@ -2279,23 +2279,58 @@ function listAuditEvents({ limit = 100 } = {}) {
   );
 }
 
-function dashboard() {
+function monthlyResults(year) {
+  const y = String(Number(year) || currentYear());
+  const rows = rowsFrom(
+    db.exec(
+      `SELECT substr(je.entry_date, 1, 7) AS ym, a.account_type AS account_type,
+              COALESCE(SUM(jl.credit), 0) AS credits, COALESCE(SUM(jl.debit), 0) AS debits
+       FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.entry_id
+       JOIN accounts a ON a.id = jl.account_id
+       WHERE je.deleted_at IS NULL
+         AND substr(je.entry_date, 1, 4) = '${y}'
+         AND a.account_type IN ('income', 'expense', 'cogs')
+       GROUP BY ym, a.account_type`
+    )
+  );
+  const labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return labels.map((label, index) => {
+    const ym = `${y}-${String(index + 1).padStart(2, '0')}`;
+    const income = rows
+      .filter((row) => row.ym === ym && row.account_type === 'income')
+      .reduce((sum, row) => sum + Number(row.credits || 0) - Number(row.debits || 0), 0);
+    const expenses = rows
+      .filter((row) => row.ym === ym && (row.account_type === 'expense' || row.account_type === 'cogs'))
+      .reduce((sum, row) => sum + Number(row.debits || 0) - Number(row.credits || 0), 0);
+    return {
+      month: ym,
+      label,
+      income: money(income),
+      expenses: money(expenses),
+      net: money(income - expenses),
+    };
+  });
+}
+
+function dashboard(year) {
   assertDb();
-  const year = currentYear();
-  const pl = profitAndLoss({ year });
-  const salesTax = salesTaxSummary(year);
+  const y = Number(year) || currentYear();
+  const pl = profitAndLoss({ year: y });
+  const salesTax = salesTaxSummary(y);
   const openInvoices = listInvoices({ status: 'sent' });
   const ar = money(openInvoices.reduce((s, i) => s + Number(i.total || 0), 0));
-  const tax = getTaxAccounting(year);
+  const tax = getTaxAccounting(y);
   return {
-    year,
+    year: y,
     profitAndLoss: pl,
+    months: monthlyResults(y),
     openInvoiceCount: openInvoices.length,
     accountsReceivable: ar,
     salesTax,
     franchiseUnder: tax.franchise.underThreshold,
     upcomingCompliance: tax.calendar.filter((c) => c.status === 'open').slice(0, 6),
-    crm: crmApi ? crmApi.crmSummary(year) : null,
+    crm: crmApi ? crmApi.crmSummary(y) : null,
   };
 }
 

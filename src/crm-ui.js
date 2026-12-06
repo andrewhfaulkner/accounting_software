@@ -1,5 +1,9 @@
 window.installCrmUi = function installCrmUi(app) {
-  const { state, $, escapeHtml, detailShell, money, today, notify, askConfirm, refreshList, showSelectedDetail, renderList } = app;
+  const { state, $, escapeHtml, detailShell, money, today, notify, askConfirm, refreshList, showSelectedDetail, renderList, switchTab } = app;
+
+  function isBoardTab() {
+    return state.tab === 'pipeline' || state.tab === 'kanban';
+  }
 
   function stages() {
     return state.stages?.length
@@ -79,7 +83,7 @@ window.installCrmUi = function installCrmUi(app) {
       })
       .join('');
     $('detail-root').innerHTML = detailShell(
-      'Pipeline',
+      state.tab === 'kanban' ? 'Customer kanban' : 'Pipeline',
       `<button type="button" class="btn ghost" id="crm-refresh">Refresh</button>`,
       `<label class="field">Search deals
          <input id="board-search" type="search" placeholder="Name, customer, tag, owner" value="${escapeHtml(state.search || '')}" />
@@ -602,21 +606,18 @@ window.installCrmUi = function installCrmUi(app) {
       <p class="muted">${tasks.length} open follow-up${tasks.length === 1 ? '' : 's'}${recent.length ? ` · ${recent.length} recent interaction${recent.length === 1 ? '' : 's'}` : ''}. Use Notes & interactions for the full history.</p>`;
     host.querySelectorAll('[data-open-deal]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        state.tab = 'pipeline';
-        state.selectedId = Number(btn.dataset.openDeal);
+        const dealId = Number(btn.dataset.openDeal);
+        await switchTab('pipeline');
         state.creating = false;
-        document.querySelectorAll('.tab').forEach((button) => button.classList.toggle('active', button.dataset.tab === 'pipeline'));
-        const newBtn = $('btn-new');
-        newBtn.classList.remove('hidden');
-        newBtn.textContent = 'New deal';
-        await refreshList({ keepSelection: true });
+        state.selectedId = dealId;
         await showSelectedDetail();
+        renderList();
       });
     });
   }
 
   app.uiHooks.showDetail = async () => {
-    if (state.tab === 'pipeline') {
+    if (isBoardTab()) {
       if (state.creating) {
         renderDeal(null);
         return true;
@@ -657,7 +658,7 @@ window.installCrmUi = function installCrmUi(app) {
   };
 
   app.uiHooks.renderList = () => {
-    if (state.tab === 'pipeline') {
+    if (isBoardTab()) {
       const root = $('list-root');
       const rows = (state.deals || []).map(
         (deal) => `<button type="button" class="list-item ${String(state.selectedId) === String(deal.id) ? 'active' : ''}" data-id="${deal.id}">

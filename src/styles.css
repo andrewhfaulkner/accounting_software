@@ -21,16 +21,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
+  gap: 8px;
+  padding: 4px 10px;
   border-bottom: 1px solid var(--line);
   background: rgba(255, 253, 248, 0.95);
   z-index: 5;
 }
+.topbar .btn { padding: 4px 10px; }
 .brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .brand-mark {
-  width: 36px; height: 36px; border-radius: 8px; display: grid; place-items: center;
-  background: var(--accent); color: #fff; font-weight: 700; font-size: 0.8rem;
+  width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center;
+  background: var(--accent); color: #fff; font-weight: 700; font-size: 0.72rem;
   flex-shrink: 0; overflow: hidden;
 }
 .brand-mark.has-logo {
@@ -40,18 +41,42 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .brand-mark.has-logo img {
   display: block;
-  width: 140px; height: 96px;
+  width: auto; height: 32px; max-width: 48px;
   object-fit: contain; object-position: center;
 }
 .brand-subtitle {
   font-size: 0.75rem; line-height: 1.2; max-width: 220px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.tabs { display: flex; flex-wrap: nowrap; justify-content: center; gap: 2px; overflow-x: auto; }
 .tab {
-  border: 1px solid transparent; background: transparent; padding: 8px 10px;
-  border-radius: 999px; cursor: pointer; color: var(--muted); font-weight: 600; font-size: 0.9rem;
+  border: 1px solid transparent; background: transparent; padding: 4px 8px;
+  border-radius: 999px; cursor: pointer; color: var(--muted); font-weight: 600; font-size: 0.82rem;
+  white-space: nowrap;
 }
+.subnav {
+  display: flex; gap: 6px; align-items: center; padding: 4px 12px;
+  border-bottom: 1px solid var(--line); background: #fffdf8;
+}
+.subnav .subtab {
+  border: 1px solid transparent; background: transparent; padding: 4px 10px;
+  border-radius: 999px; cursor: pointer; color: var(--muted); font-weight: 650; font-size: 0.82rem;
+}
+.subnav .subtab.active { background: var(--accent-soft); border-color: #cfe0d6; color: var(--accent); }
+.chart { margin: 8px 0 16px; }
+.chart-bars {
+  display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px;
+  align-items: end; height: 160px; padding-top: 8px;
+}
+.chart-col { display: flex; flex-direction: column; align-items: center; height: 100%; gap: 4px; }
+.chart-plot { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; min-height: 0; }
+.chart-bar {
+  width: 100%; max-width: 28px; background: var(--accent); border-radius: 6px 6px 2px 2px; min-height: 2px;
+}
+.chart-bar.expense { background: #8aa394; }
+.chart-col span { font-size: 0.68rem; color: var(--muted); }
+.workspace.list-hidden { grid-template-columns: 1fr; }
+.workspace.list-hidden .list-pane { display: none; }
 .tab:hover { background: #eef2ee; color: var(--ink); }
 .tab.active { background: var(--accent-soft); border-color: #cfe0d6; color: var(--accent); }
 .top-actions { display: flex; gap: 8px; }
