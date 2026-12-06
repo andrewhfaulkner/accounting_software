@@ -665,8 +665,8 @@ function cashFlowChart(months) {
       </div>`;
     })
     .join('');
-  return `<div class="chart">
-    <h3 class="section-title">Cash flow</h3>
+  return `<div class="chart chart-card">
+    <h3>Cash flow</h3>
     ${chartLegend([
       { label: 'Cash in', color: '#1f6b4a' },
       { label: 'Cash out', color: '#c47b4a' },
@@ -676,16 +676,102 @@ function cashFlowChart(months) {
   </div>`;
 }
 
-function trendLineChart(months) {
+function compactMoney(value) {
+  const amount = Number(value) || 0;
+  const abs = Math.abs(amount);
+  const sign = amount < 0 ? '-' : '';
+  if (abs >= 1000000) return `${sign}$${(abs / 1000000).toFixed(1)}m`;
+  if (abs >= 10000) return `${sign}$${Math.round(abs / 1000)}k`;
+  if (abs >= 1000) return `${sign}$${(abs / 1000).toFixed(1)}k`;
+  return money.format(amount);
+}
+
+function smoothPath(points) {
+  if (!points.length) return '';
+  const n = (value) => value.toFixed(1);
+  let d = `M${n(points[0].x)},${n(points[0].y)}`;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const p0 = points[i - 1] || points[i];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[i + 2] || p2;
+    const c1x = p1.x + (p2.x - p0.x) / 6;
+    const c1y = p1.y + (p2.y - p0.y) / 6;
+    const c2x = p2.x - (p3.x - p1.x) / 6;
+    const c2y = p2.y - (p3.y - p1.y) / 6;
+    d += ` C${n(c1x)},${n(c1y)} ${n(c2x)},${n(c2y)} ${n(p2.x)},${n(p2.y)}`;
+  }
+  return d;
+}
+
+function breakdownDonut(revenue, expenses, net) {
+  const cx = 84;
+  const cy = 84;
+  const radius = 58;
+  const circumference = 2 * Math.PI * radius;
+  let slices = [];
+  let caption = 'No activity this year';
+  if (revenue > 0 && net >= 0) {
+    slices = [
+      { label: 'Expenses', value: Math.max(expenses, 0), color: '#9b2c2c' },
+      { label: 'Net', value: net, color: '#2f5f8a' },
+    ].filter((slice) => slice.value > 0);
+    caption = 'Where revenue went';
+  } else if (revenue > 0 || expenses > 0) {
+    slices = [
+      { label: 'Revenue', value: Math.max(revenue, 0), color: '#1f6b4a' },
+      { label: 'Expenses', value: Math.max(expenses, 0), color: '#9b2c2c' },
+    ].filter((slice) => slice.value > 0);
+    caption = 'Expenses ran ahead of revenue';
+  }
+  const total = slices.reduce((sum, slice) => sum + slice.value, 0);
+  const gap = slices.length > 1 ? 4 : 0;
+  let offset = 0;
+  const rings = total
+    ? slices
+        .map((slice) => {
+          const length = Math.max(0, (slice.value / total) * circumference - gap);
+          const ring = `<circle cx="${cx}" cy="${cy}" r="${radius}" fill="none" stroke="${slice.color}" stroke-width="18" stroke-linecap="butt" stroke-dasharray="${length.toFixed(2)} ${(circumference - length).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"><title>${escapeHtml(`${slice.label} ${money.format(slice.value)}`)}</title></circle>`;
+          offset += (slice.value / total) * circumference;
+          return ring;
+        })
+        .join('')
+    : `<circle cx="${cx}" cy="${cy}" r="${radius}" fill="none" stroke="#e4e8e3" stroke-width="18" />`;
+  const center = money.format(net);
+  return `<div class="donut-card-body">
+    <svg class="donut-chart" viewBox="0 0 168 168" role="img" aria-label="Breakdown of revenue, expenses, and net">
+      ${rings}
+      <text x="${cx}" y="80" text-anchor="middle" fill="#1d2a24" font-size="13" font-weight="700">${escapeHtml(center.length > 12 ? compactMoney(net) : center)}</text>
+      <text x="${cx}" y="98" text-anchor="middle" fill="#5f6f66" font-size="11">Net</text>
+    </svg>
+    <div>
+      <p class="muted">${escapeHtml(caption)}</p>
+      ${[
+        { label: 'Revenue', value: revenue, color: '#1f6b4a' },
+        { label: 'Expenses', value: expenses, color: '#9b2c2c' },
+        { label: 'Net', value: net, color: '#2f5f8a' },
+      ]
+        .map(
+          (row) => `<div class="breakdown-row"><span><i style="background:${row.color}"></i>${escapeHtml(row.label)}</span><strong>${money.format(row.value)}</strong></div>`
+        )
+        .join('')}
+    </div>
+  </div>`;
+}
+
+function analyticsPanel(months, totals) {
   const rows = months || [];
+  const revenue = Number(totals?.revenue) || 0;
+  const expenses = Number(totals?.expenses) || 0;
+  const net = Number(totals?.net) || 0;
   const series = [
     { key: 'income', label: 'Revenue', color: '#1f6b4a' },
     { key: 'expenses', label: 'Expenses', color: '#9b2c2c' },
     { key: 'net', label: 'Net', color: '#2f5f8a' },
   ];
-  const width = 720;
-  const height = 220;
-  const pad = { l: 12, r: 12, t: 14, b: 28 };
+  const width = 760;
+  const height = 286;
+  const pad = { l: 58, r: 16, t: 18, b: 32 };
   const values = rows.flatMap((month) => series.map((item) => Number(month[item.key]) || 0));
   const min = Math.min(0, ...values);
   const max = Math.max(1, ...values);
@@ -695,37 +781,69 @@ function trendLineChart(months) {
   const xAt = (index) => pad.l + (rows.length <= 1 ? innerW / 2 : (index / (rows.length - 1)) * innerW);
   const yAt = (value) => pad.t + ((max - value) / span) * innerH;
   const zero = yAt(0);
-  const paths = series
+  const ticks = 4;
+  const grid = Array.from({ length: ticks + 1 }, (_, index) => {
+    const value = max - (span * index) / ticks;
+    const y = yAt(value);
+    return `<line x1="${pad.l}" y1="${y.toFixed(1)}" x2="${width - pad.r}" y2="${y.toFixed(1)}" stroke="#e6ebe7" stroke-width="1" />
+      <text x="${pad.l - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#5f6f66" font-size="11">${escapeHtml(compactMoney(value))}</text>`;
+  }).join('');
+  const pointsFor = (key) =>
+    rows.map((month, index) => ({ x: xAt(index), y: yAt(Number(month[key]) || 0), label: month.label, value: Number(month[key]) || 0 }));
+  const revenuePoints = pointsFor('income');
+  const revenueLine = smoothPath(revenuePoints);
+  const area =
+    revenuePoints.length > 1
+      ? `${revenueLine} L${revenuePoints[revenuePoints.length - 1].x.toFixed(1)},${zero.toFixed(1)} L${revenuePoints[0].x.toFixed(1)},${zero.toFixed(1)} Z`
+      : '';
+  const lines = series
     .map((item) => {
-      const d = rows
-        .map((month, index) => {
-          const command = index === 0 ? 'M' : 'L';
-          return `${command}${xAt(index).toFixed(1)},${yAt(Number(month[item.key]) || 0).toFixed(1)}`;
-        })
-        .join(' ');
-      const dots = rows
-        .map((month, index) => {
-          const value = Number(month[item.key]) || 0;
-          return `<circle cx="${xAt(index).toFixed(1)}" cy="${yAt(value).toFixed(1)}" r="3.2" fill="${item.color}"><title>${escapeHtml(`${month.label} ${item.label} ${money.format(value)}`)}</title></circle>`;
-        })
+      const points = pointsFor(item.key);
+      const hits = points
+        .map(
+          (point) =>
+            `<circle cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="8" fill="transparent"><title>${escapeHtml(`${point.label} ${item.label} ${money.format(point.value)}`)}</title></circle>`
+        )
         .join('');
-      return `<path d="${d}" fill="none" stroke="${item.color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" />${dots}`;
+      return `<path d="${smoothPath(points)}" fill="none" stroke="${item.color}" stroke-width="2.75" stroke-linejoin="round" stroke-linecap="round" />${hits}`;
     })
     .join('');
   const labels = rows
     .map(
       (month, index) =>
-        `<text x="${xAt(index).toFixed(1)}" y="${height - 8}" text-anchor="middle" fill="#5f6f66" font-size="11">${escapeHtml(month.label)}</text>`
+        `<text x="${xAt(index).toFixed(1)}" y="${height - 10}" text-anchor="middle" fill="#5f6f66" font-size="11">${escapeHtml(month.label)}</text>`
     )
     .join('');
-  return `<div class="chart">
-    <h3 class="section-title">Revenue, expenses, and net</h3>
-    ${chartLegend(series)}
-    <svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Revenue, expenses, and net by month">
-      <line x1="${pad.l}" y1="${zero.toFixed(1)}" x2="${width - pad.r}" y2="${zero.toFixed(1)}" stroke="#d8ddd6" stroke-width="1" />
-      ${paths}
-      ${labels}
-    </svg>
+  const marginHint = revenue > 0 ? `${Math.round((net / revenue) * 100)}% of revenue` : 'No revenue yet';
+  return `<div class="analytics">
+    <div class="metric-row">
+      <article class="metric-card revenue"><div class="metric-label">Revenue</div><div class="metric-value">${money.format(revenue)}</div><div class="metric-hint">Year total</div></article>
+      <article class="metric-card expenses"><div class="metric-label">Expenses</div><div class="metric-value">${money.format(expenses)}</div><div class="metric-hint">Includes cost of goods</div></article>
+      <article class="metric-card net"><div class="metric-label">Net</div><div class="metric-value">${money.format(net)}</div><div class="metric-hint">${escapeHtml(marginHint)}</div></article>
+    </div>
+    <div class="analytics-split">
+      <article class="chart-card">
+        <h3>Revenue, expenses, and net</h3>
+        ${chartLegend(series)}
+        <svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Revenue, expenses, and net by month">
+          <defs>
+            <linearGradient id="revenue-fill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#1f6b4a" stop-opacity="0.28" />
+              <stop offset="100%" stop-color="#1f6b4a" stop-opacity="0.02" />
+            </linearGradient>
+          </defs>
+          ${grid}
+          <line x1="${pad.l}" y1="${zero.toFixed(1)}" x2="${width - pad.r}" y2="${zero.toFixed(1)}" stroke="#c5cdc6" stroke-width="1.25" />
+          ${area ? `<path d="${area}" fill="url(#revenue-fill)" stroke="none" />` : ''}
+          ${lines}
+          ${labels}
+        </svg>
+      </article>
+      <article class="chart-card">
+        <h3>Breakdown</h3>
+        ${breakdownDonut(revenue, expenses, net)}
+      </article>
+    </div>
   </div>`;
 }
 
@@ -748,16 +866,15 @@ async function renderDashboard() {
   $('detail-root').innerHTML = detailShell(
     `Income & revenue · ${d.year}`,
     `<label class="muted">Year <input id="graph-year" type="number" min="2020" max="2100" value="${state.year}" style="width:90px" /></label>`,
-    `${companyBanner}
+    `    ${companyBanner}
+    ${analyticsPanel(months, {
+      revenue: d.profitAndLoss.totalIncome,
+      expenses: d.profitAndLoss.totalExpenses + d.profitAndLoss.totalCogs,
+      net: d.profitAndLoss.netIncome,
+    })}
     ${cashFlowChart(months)}
-    ${trendLineChart(months)}
     ${d.salesTax.nexusAlert ? `<div class="alert-banner warn">Texas remote-seller nexus alert: books revenue at/above $${(d.salesTax.nexusThreshold).toLocaleString()}.</div>` : ''}
     ${!d.franchiseUnder ? `<div class="alert-banner warn">Franchise no-tax-due threshold may be exceeded — review Tax → Compliance.</div>` : ''}
-    <div class="stat-row">
-      <div><div class="muted">Revenue</div><strong>${money.format(d.profitAndLoss.totalIncome)}</strong></div>
-      <div><div class="muted">Expenses + COGS</div><strong>${money.format(d.profitAndLoss.totalExpenses + d.profitAndLoss.totalCogs)}</strong></div>
-      <div><div class="muted">Net income</div><strong>${money.format(d.profitAndLoss.netIncome)}</strong></div>
-    </div>
     <div class="stat-row">
       <div><div class="muted">Open invoices (AR)</div><strong>${money.format(d.accountsReceivable)}</strong><div class="meta">${d.openInvoiceCount} sent</div></div>
       <div><div class="muted">Sales tax collected</div><strong>${money.format(d.salesTax.taxCollected)}</strong></div>

@@ -79,7 +79,30 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .cash-out { background: #c47b4a; }
 .cash-col span { font-size: 0.68rem; color: var(--muted); }
 .line-chart { width: 100%; height: auto; display: block; }
-.line-chart text { font-family: var(--font); }
+.line-chart text, .donut-chart text { font-family: var(--font); }
+.analytics { display: flex; flex-direction: column; gap: 12px; margin: 4px 0 16px; }
+.metric-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.metric-card, .chart-card {
+  background: #fff; border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 10px 28px rgba(29, 42, 36, 0.06); padding: 16px 18px;
+}
+.metric-label { color: var(--muted); font-size: 0.82rem; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; }
+.metric-value { margin-top: 8px; font-size: clamp(1.45rem, 2.5vw, 2rem); font-weight: 700; letter-spacing: -0.03em; line-height: 1.05; }
+.metric-card.revenue .metric-value { color: #1f6b4a; }
+.metric-card.expenses .metric-value { color: #9b2c2c; }
+.metric-card.net .metric-value { color: #2f5f8a; }
+.metric-hint { margin-top: 8px; color: var(--muted); font-size: 0.8rem; }
+.analytics-split { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(260px, 0.85fr); gap: 12px; align-items: stretch; }
+.chart-card h3 { margin: 0 0 8px; font-size: 1.02rem; }
+.chart-card .chart-legend { margin-bottom: 4px; }
+.donut-card-body { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 8px; align-items: center; }
+.donut-chart { width: 168px; height: 168px; display: block; }
+.breakdown-row {
+  display: flex; justify-content: space-between; gap: 10px; align-items: center;
+  padding: 7px 0; border-bottom: 1px solid #eef1ec; font-size: 0.92rem;
+}
+.breakdown-row i { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 99px; vertical-align: middle; }
+.breakdown-row strong { font-variant-numeric: tabular-nums; }
 .workspace.list-hidden { grid-template-columns: 1fr; }
 .workspace.list-hidden .list-pane { display: none; }
 .tab:hover { background: #eef2ee; color: var(--ink); }
@@ -159,6 +182,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
   max-width: none;
   width: 100%;
   margin: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
 }
 .detail-card.dashboard-wide .cash-in,
 .detail-card.dashboard-wide .cash-out { width: 46%; }
@@ -368,7 +395,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .customer-header .pipeline-progress { margin-left: auto; }
   .workspace { grid-template-columns: 1fr; }
   .list-pane { max-height: 36vh; }
-  .stat-row { grid-template-columns: 1fr; }
+  .stat-row, .metric-row, .analytics-split { grid-template-columns: 1fr; }
+  .donut-card-body { grid-template-columns: 1fr; justify-items: center; }
   .field-grid { grid-template-columns: 1fr; }
   .invoice-board { grid-template-columns: 1fr; }
   .status-bar { grid-template-columns: 1fr; }
