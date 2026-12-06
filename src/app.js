@@ -115,7 +115,7 @@ function companyLogoHtml(company) {
         <input type="file" id="co-logo-file" accept="image/png,image/jpeg" class="hidden" />
         <button type="button" class="btn ghost" id="co-logo-pick">Upload logo</button>
         ${company?.has_logo ? '<button type="button" class="btn ghost" id="co-logo-clear">Remove</button>' : ''}
-        <p class="muted">PNG or JPEG, under 750 KB. Shown on Company profile and invoice PDFs.</p>
+        <p class="muted">PNG or JPEG, under 750 KB. Shown beside the business name, on the Company profile, and on invoice PDFs.</p>
       </div>
     </div>
   </div>`;
@@ -161,9 +161,26 @@ function wireCompanyLogoControls() {
   }
 }
 
+function renderBrandMark(company) {
+  const mark = $('brand-mark');
+  if (!mark) return;
+  const src = logoDataUrl(company);
+  mark.replaceChildren();
+  mark.classList.toggle('has-logo', !!src);
+  if (!src) {
+    mark.textContent = 'LL';
+    return;
+  }
+  const img = document.createElement('img');
+  img.alt = '';
+  img.src = src;
+  mark.appendChild(img);
+}
+
 function applyBrand(company) {
   const title = $('brand-title');
   const subtitle = $('brand-subtitle');
+  renderBrandMark(company);
   if (!title || !subtitle) return;
   if (company && !company.needs_setup && company.display_name) {
     title.textContent = company.display_name;
