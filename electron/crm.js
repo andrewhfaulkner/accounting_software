@@ -23,6 +23,7 @@ function createCrm(ctx) {
   const {
     getDb,
     rowsFrom,
+    queryAll,
     assertDb,
     persist,
     lastId,
@@ -217,26 +218,24 @@ function createCrm(ctx) {
       FROM products p
       LEFT JOIN accounts a ON a.id = p.income_account_id
       WHERE p.deleted_at IS NULL`;
+    const params = [];
     if (activeOnly) sql += ` AND p.is_active = 1`;
     if (search) {
-      const needle = q(String(search).toLowerCase());
-      sql += ` AND (lower(p.name) LIKE '%${needle}%' OR lower(p.description) LIKE '%${needle}%')`;
+      const like = `%${String(search).toLowerCase()}%`;
+      sql += ` AND (lower(p.name) LIKE ? OR lower(p.description) LIKE ?)`;
+      params.push(like, like);
     }
     sql += ` ORDER BY p.name COLLATE NOCASE`;
-    return rowsFrom(db().exec(sql)).map(mapProduct);
+    return queryAll(sql, params).map(mapProduct);
   }
 
   function getProduct(id) {
     return (
       listProducts({}).find((p) => Number(p.id) === Number(id)) ||
       mapProduct(
-        rowsFrom(
-          db().exec(
-            `SELECT p.*, a.code AS income_account_code, a.name AS income_account_name
+        queryAll(`SELECT p.*, a.code AS income_account_code, a.name AS income_account_name
              FROM products p LEFT JOIN accounts a ON a.id = p.income_account_id
-             WHERE p.id = ${Number(id)} AND p.deleted_at IS NULL`
-          )
-        )[0]
+             WHERE p.id = ? AND p.deleted_at IS NULL`, [Number(id)])[0]
       )
     );
   }
@@ -256,7 +255,7 @@ function createCrm(ctx) {
         ? Number(payload.income_account_id) || null
         : existing?.income_account_id || null;
     if (income_account_id) {
-      const account = rowsFrom(db().exec(`SELECT id, account_type FROM accounts WHERE id = ${Number(income_account_id)}`))[0];
+      const account = queryAll(`SELECT id, account_type FROM accounts WHERE id = ?`, [Number(income_account_id)])[0];
       if (!account) throw new Error('Income account not found');
       if (account.account_type !== 'income') throw new Error('Product income account must be an income account');
     }
@@ -310,31 +309,46 @@ function createCrm(ctx) {
   }
 
   function listDeals({ search = '', stage = '', customer_id = '' } = {}) {
+    const params = [];
     let sql = `SELECT d.*, c.name AS customer_name
       FROM deals d
       JOIN customers c ON c.id = d.customer_id
       WHERE d.deleted_at IS NULL`;
-    if (stage) sql += ` AND d.stage = '${q(stage)}'`;
-    if (customer_id) sql += ` AND d.customer_id = ${Number(customer_id)}`;
+    if (stage) {
+      sql += ` AND d.stage = ?`;
+      params.push(String(stage));
+    }
+    if (customer_id) {
+      sql += ` AND d.customer_id = ?`;
+      params.push(Number(customer_id));
+    }
     if (search) {
-      const needle = q(String(search).toLowerCase());
-      sql += ` AND (lower(d.name) LIKE '%${needle}%' OR lower(c.name) LIKE '%${needle}%'
-        OR lower(d.owner) LIKE '%${needle}%' OR lower(d.tags) LIKE '%${needle}%'
-        OR lower(d.external_crm_id) LIKE '%${needle}%')`;
+      const like = `%${String(search).toLowerCase()}%`;
+      sql += ` AND (lower(d.name) LIKE ? OR lower(c.name) LIKE ?
+        OR lower(d.owner) LIKE ? OR lower(d.tags) LIKE ?
+        OR lower(d.external_crm_id) LIKE ?)`;
+      params.push(like, like, like, like, like);
     }
     sql += ` ORDER BY CASE d.stage WHEN 'lead' THEN 1 WHEN 'qualified' THEN 2 WHEN 'proposal' THEN 3
       WHEN 'negotiation' THEN 4 WHEN 'won' THEN 5 ELSE 6 END, d.expected_close, d.id DESC`;
-    return rowsFrom(db().exec(sql)).map(mapDeal);
+    return queryAll(sql, params).map(mapDeal);
   }
 
   function listActivities({ customer_id = '', deal_id = '', openOnly = false, taskOnly = false } = {}) {
+    const params = [];
     let sql = `SELECT * FROM activities WHERE deleted_at IS NULL`;
-    if (customer_id) sql += ` AND customer_id = ${Number(customer_id)}`;
-    if (deal_id) sql += ` AND deal_id = ${Number(deal_id)}`;
+    if (customer_id) {
+      sql += ` AND customer_id = ?`;
+      params.push(Number(customer_id));
+    }
+    if (deal_id) {
+      sql += ` AND deal_id = ?`;
+      params.push(Number(deal_id));
+    }
     if (openOnly) sql += ` AND status = 'open'`;
     if (taskOnly) sql += ` AND activity_type = 'task'`;
     sql += ` ORDER BY COALESCE(due_date, '9999-12-31'), id DESC`;
-    return rowsFrom(db().exec(sql)).map((row) => ({
+    return queryAll(sql, params).map((row) => ({
       ...row,
       overdue:
         row.activity_type === 'task' &&
@@ -349,14 +363,10 @@ function createCrm(ctx) {
     if (!deal) return null;
     const invoice = deal.invoice_id ? getInvoice(deal.invoice_id) : null;
     const quotes = listQuotes({ deal_id: deal.id });
-    const expenses = rowsFrom(
-      db().exec(
-        `SELECT e.id, e.amount, e.date, e.category, e.notes, e.journal_entry_id
+    const expenses = queryAll(`SELECT e.id, e.amount, e.date, e.category, e.notes, e.journal_entry_id
          FROM expenses e
-         WHERE e.deleted_at IS NULL AND e.deal_id = ${Number(deal.id)}
-         ORDER BY e.date DESC, e.id DESC`
-      )
-    );
+         WHERE e.deleted_at IS NULL AND e.deal_id = ?
+         ORDER BY e.date DESC, e.id DESC`, [Number(deal.id)]);
     return {
       ...deal,
       quotes,
@@ -555,7 +565,7 @@ function createCrm(ctx) {
     if (!payload.customer_id && !payload.deal_id) throw new Error('Link the activity to a customer or deal');
     let customer_id = payload.customer_id ? Number(payload.customer_id) : null;
     if (payload.deal_id) {
-      const deal = rowsFrom(db().exec(`SELECT * FROM deals WHERE id = ${Number(payload.deal_id)} AND deleted_at IS NULL`))[0];
+      const deal = queryAll(`SELECT * FROM deals WHERE id = ? AND deleted_at IS NULL`, [Number(payload.deal_id)])[0];
       if (!deal) throw new Error('Deal not found');
       customer_id = customer_id || deal.customer_id;
     }
@@ -665,9 +675,7 @@ function createCrm(ctx) {
 
   function mapQuote(row) {
     if (!row) return null;
-    const items = rowsFrom(
-      db().exec(`SELECT * FROM quote_items WHERE quote_id = ${Number(row.id)} ORDER BY id`)
-    ).map((item) => ({
+    const items = queryAll(`SELECT * FROM quote_items WHERE quote_id = ? ORDER BY id`, [Number(row.id)]).map((item) => ({
       ...item,
       quantity: Number(item.quantity),
       unit_price: money(item.unit_price),
@@ -684,15 +692,22 @@ function createCrm(ctx) {
   }
 
   function listQuotes({ deal_id = '', customer_id = '' } = {}) {
+    const params = [];
     let sql = `SELECT * FROM quotes WHERE deleted_at IS NULL`;
-    if (deal_id) sql += ` AND deal_id = ${Number(deal_id)}`;
-    if (customer_id) sql += ` AND customer_id = ${Number(customer_id)}`;
+    if (deal_id) {
+      sql += ` AND deal_id = ?`;
+      params.push(Number(deal_id));
+    }
+    if (customer_id) {
+      sql += ` AND customer_id = ?`;
+      params.push(Number(customer_id));
+    }
     sql += ` ORDER BY id DESC`;
-    return rowsFrom(db().exec(sql)).map(mapQuote);
+    return queryAll(sql, params).map(mapQuote);
   }
 
   function getQuote(id) {
-    const row = rowsFrom(db().exec(`SELECT * FROM quotes WHERE id = ${Number(id)} AND deleted_at IS NULL`))[0];
+    const row = queryAll(`SELECT * FROM quotes WHERE id = ? AND deleted_at IS NULL`, [Number(id)])[0];
     return mapQuote(row);
   }
 
@@ -700,7 +715,7 @@ function createCrm(ctx) {
     const deal_id = payload.deal_id != null ? Number(payload.deal_id) || null : existing?.deal_id || null;
     let customer_id = payload.customer_id != null ? Number(payload.customer_id) || null : existing?.customer_id || null;
     if (deal_id) {
-      const deal = rowsFrom(db().exec(`SELECT * FROM deals WHERE id = ${Number(deal_id)} AND deleted_at IS NULL`))[0];
+      const deal = queryAll(`SELECT * FROM deals WHERE id = ? AND deleted_at IS NULL`, [Number(deal_id)])[0];
       if (!deal) throw new Error('Deal not found');
       if (customer_id && Number(deal.customer_id) !== customer_id) {
         throw new Error('Quote customer must match the deal');
@@ -942,11 +957,7 @@ function createCrm(ctx) {
   function onInvoiceSaved(invoice, previousStatus) {
     if (!invoice) return;
     const dealId = Number(invoice.deal_id) || 0;
-    const deals = rowsFrom(
-      db().exec(
-        `SELECT * FROM deals WHERE deleted_at IS NULL AND (invoice_id = ${Number(invoice.id)} OR id = ${dealId})`
-      )
-    );
+    const deals = queryAll(`SELECT * FROM deals WHERE deleted_at IS NULL AND (invoice_id = ? OR id = ?)`, [Number(invoice.id), dealId]);
     deals.forEach((deal) => {
       const statusChanged = previousStatus != null && previousStatus !== invoice.status;
       db().run(
@@ -977,19 +988,11 @@ function createCrm(ctx) {
   function customerRelationship(customerId) {
     const id = Number(customerId);
     const deals = listDeals({ customer_id: id });
-    const invoices = rowsFrom(
-      db().exec(
-        `SELECT id, status, total, issue_date, journal_entry_id, payment_journal_entry_id, deal_id
-         FROM invoices WHERE deleted_at IS NULL AND customer_id = ${id} ORDER BY id DESC`
-      )
-    );
+    const invoices = queryAll(`SELECT id, status, total, issue_date, journal_entry_id, payment_journal_entry_id, deal_id
+         FROM invoices WHERE deleted_at IS NULL AND customer_id = ? ORDER BY id DESC`, [id]);
     const openInvoices = invoices.filter((row) => row.status === 'sent');
-    const expenses = rowsFrom(
-      db().exec(
-        `SELECT id, amount, date, category, deal_id, journal_entry_id
-         FROM expenses WHERE deleted_at IS NULL AND customer_id = ${id} ORDER BY date DESC, id DESC`
-      )
-    );
+    const expenses = queryAll(`SELECT id, amount, date, category, deal_id, journal_entry_id
+         FROM expenses WHERE deleted_at IS NULL AND customer_id = ? ORDER BY date DESC, id DESC`, [id]);
     return {
       deals,
       openActivities: listActivities({ customer_id: id, openOnly: true }),
@@ -1021,23 +1024,21 @@ function createCrm(ctx) {
     const won = deals.filter((deal) => deal.stage === 'won' && String(deal.won_at || deal.updated_at || '').slice(0, 4) === y);
     const lost = deals.filter((deal) => deal.stage === 'lost' && String(deal.lost_at || deal.updated_at || '').slice(0, 4) === y);
     const closed = won.length + lost.length;
-    const linked = rowsFrom(
-      db().exec(
-        `SELECT DISTINCT i.id, i.status, i.total, i.subtotal, i.sales_tax_amount, i.journal_entry_id, i.payment_journal_entry_id
-         FROM invoices i
-         LEFT JOIN deals d ON d.invoice_id = i.id AND d.deleted_at IS NULL
-         WHERE i.deleted_at IS NULL
-           AND i.status IN ('sent', 'paid')
-           AND substr(i.issue_date, 1, 4) = '${q(y)}'
-           AND (i.deal_id IS NOT NULL OR d.id IS NOT NULL)`
-      )
+    const linked = queryAll(
+      `SELECT DISTINCT i.id, i.status, i.total, i.subtotal, i.sales_tax_amount, i.journal_entry_id, i.payment_journal_entry_id
+       FROM invoices i
+       LEFT JOIN deals d ON d.invoice_id = i.id AND d.deleted_at IS NULL
+       WHERE i.deleted_at IS NULL
+         AND i.status IN ('sent', 'paid')
+         AND substr(i.issue_date, 1, 4) = ?
+         AND (i.deal_id IS NOT NULL OR d.id IS NOT NULL)`,
+      [y]
     );
-    const expenseRows = rowsFrom(
-      db().exec(
-        `SELECT amount FROM expenses
-         WHERE deleted_at IS NULL AND (customer_id IS NOT NULL OR deal_id IS NOT NULL)
-           AND substr(date, 1, 4) = '${q(y)}'`
-      )
+    const expenseRows = queryAll(
+      `SELECT amount FROM expenses
+       WHERE deleted_at IS NULL AND (customer_id IS NOT NULL OR deal_id IS NOT NULL)
+         AND substr(date, 1, 4) = ?`,
+      [y]
     );
     const tasks = listActivities({ openOnly: true, taskOnly: true });
     return {
@@ -1065,33 +1066,30 @@ function createCrm(ctx) {
   function matchCustomer({ external_crm_id = '', email = '', name = '' } = {}) {
     const external = String(external_crm_id || '').trim();
     if (external) {
-      const row = rowsFrom(
-        db().exec(
-          `SELECT id FROM customers WHERE deleted_at IS NULL AND external_crm_id = '${q(external)}' LIMIT 1`
-        )
+      const row = queryAll(
+        `SELECT id FROM customers WHERE deleted_at IS NULL AND external_crm_id = ? LIMIT 1`,
+        [external]
       )[0];
       if (row) return { customer: getCustomer(row.id), matchedOn: 'external_crm_id' };
     }
     const emailNorm = normalizeEmail(email);
     if (emailNorm) {
-      const row = rowsFrom(
-        db().exec(
-          `SELECT c.id FROM customers c
-           LEFT JOIN customer_contacts cc ON cc.customer_id = c.id AND cc.deleted_at IS NULL
-           WHERE c.deleted_at IS NULL AND (
-             lower(c.email) = '${q(emailNorm)}' OR lower(c.billing_email) = '${q(emailNorm)}' OR lower(cc.email) = '${q(emailNorm)}'
-           )
-           LIMIT 1`
-        )
+      const row = queryAll(
+        `SELECT c.id FROM customers c
+         LEFT JOIN customer_contacts cc ON cc.customer_id = c.id AND cc.deleted_at IS NULL
+         WHERE c.deleted_at IS NULL AND (
+           lower(c.email) = ? OR lower(c.billing_email) = ? OR lower(cc.email) = ?
+         )
+         LIMIT 1`,
+        [emailNorm, emailNorm, emailNorm]
       )[0];
       if (row) return { customer: getCustomer(row.id), matchedOn: 'email' };
     }
     const nameNorm = normalizeName(name);
     if (nameNorm) {
-      const row = rowsFrom(
-        db().exec(
-          `SELECT id FROM customers WHERE deleted_at IS NULL AND normalized_name = '${q(nameNorm)}' LIMIT 1`
-        )
+      const row = queryAll(
+        `SELECT id FROM customers WHERE deleted_at IS NULL AND normalized_name = ? LIMIT 1`,
+        [nameNorm]
       )[0];
       if (row) return { customer: getCustomer(row.id), matchedOn: 'name' };
     }

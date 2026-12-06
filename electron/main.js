@@ -108,7 +108,8 @@ async function createWindow() {
 app.whenReady().then(createWindow);
 app.on('before-quit', () => {
   try {
-    db.persist();
+    if (typeof db.flushPersist === 'function') db.flushPersist();
+    else db.persist();
   } catch (_) {}
 });
 app.on('window-all-closed', () => {

@@ -50,7 +50,10 @@ function assertDb() {
   if (!db || !dbPath) throw new Error('Database is not initialized');
 }
 
-function persist() {
+const PERSIST_DELAY_MS = 400;
+let persistTimer = null;
+
+function writeDatabaseFile() {
   assertDb();
   const buffer = Buffer.from(db.export());
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -58,6 +61,31 @@ function persist() {
   fs.writeFileSync(tempPath, buffer);
   fs.renameSync(tempPath, dbPath);
   return { path: dbPath, bytes: buffer.length };
+}
+
+function flushPersist() {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  return writeDatabaseFile();
+}
+
+function schedulePersist() {
+  assertDb();
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    try {
+      writeDatabaseFile();
+    } catch (error) {
+      console.error('Scheduled database write failed:', error);
+    }
+  }, PERSIST_DELAY_MS);
+}
+
+function persist() {
+  schedulePersist();
 }
 
 function lastId() {
@@ -122,10 +150,12 @@ function seedChartOfAccounts() {
 }
 
 function columnNames(table) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) throw new Error('Invalid table name');
   return rowsFrom(db.exec(`PRAGMA table_info(${table})`)).map((c) => c.name);
 }
 
 function ensureColumn(table, column, ddlType) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(column)) throw new Error('Invalid column name');
   if (!columnNames(table).includes(column)) {
     db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddlType}`);
     return true;
@@ -492,7 +522,22 @@ function migrate() {
   seedChartOfAccounts();
   seedEntityProfile();
   if (workApi) workApi.migrateSchema();
-  persist();
+  [
+    'CREATE INDEX IF NOT EXISTS idx_customers_normalized_name ON customers(normalized_name)',
+    'CREATE INDEX IF NOT EXISTS idx_customers_deleted_at ON customers(deleted_at)',
+    'CREATE INDEX IF NOT EXISTS idx_invoices_customer_id ON invoices(customer_id)',
+    'CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status)',
+    'CREATE INDEX IF NOT EXISTS idx_invoices_issue_date ON invoices(issue_date)',
+    'CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date)',
+    'CREATE INDEX IF NOT EXISTS idx_expenses_vendor_id ON expenses(vendor_id)',
+    'CREATE INDEX IF NOT EXISTS idx_journal_entries_entry_date ON journal_entries(entry_date)',
+    'CREATE INDEX IF NOT EXISTS idx_journal_lines_entry_id ON journal_lines(entry_id)',
+    'CREATE INDEX IF NOT EXISTS idx_time_entries_customer_id ON time_entries(customer_id)',
+    'CREATE INDEX IF NOT EXISTS idx_time_entries_work_date ON time_entries(work_date)',
+    'CREATE INDEX IF NOT EXISTS idx_deals_customer_id ON deals(customer_id)',
+    'CREATE INDEX IF NOT EXISTS idx_deals_stage ON deals(stage)',
+  ].forEach((statement) => db.run(statement));
+  flushPersist();
 }
 
 async function initDatabase(userDataPath) {
@@ -587,9 +632,11 @@ function unlinkDatabase(id) {
 }
 
 function writeBooksCopy(dest) {
+  assertDb();
+  const buffer = Buffer.from(db.export());
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   const tempPath = path.join(path.dirname(dest), `.${path.basename(dest)}.${process.pid}.${Date.now()}.tmp`);
-  fs.copyFileSync(dbPath, tempPath);
+  fs.writeFileSync(tempPath, buffer);
   try {
     fs.copyFileSync(tempPath, dest);
   } finally {
@@ -606,12 +653,12 @@ function backupLinkedDatabase(id) {
   const previous = link.last_backup_at || null;
   db.run(`UPDATE linked_databases SET last_backup_at = datetime('now') WHERE id = ?`, [link.id]);
   audit('linked_database', link.id, 'backed_up', dest);
-  persist();
+  flushPersist();
   try {
     writeBooksCopy(dest);
   } catch (error) {
     db.run(`UPDATE linked_databases SET last_backup_at = ? WHERE id = ?`, [previous, link.id]);
-    persist();
+    flushPersist();
     throw error;
   }
   return linkedDatabaseRow(link.id);
@@ -624,8 +671,7 @@ function backupAllLinkedDatabases() {
 }
 
 function accountByCode(code) {
-  const rows = rowsFrom(db.exec(`SELECT * FROM accounts WHERE code = '${String(code).replace(/'/g, '')}'`));
-  return rows[0] || null;
+  return queryAll(`SELECT * FROM accounts WHERE code = ?`, [String(code)])[0] || null;
 }
 
 function listAccounts({ activeOnly = true } = {}) {
@@ -647,12 +693,12 @@ function createAccount({ code, name, account_type, tax_mapping = '' }) {
   const id = lastId();
   audit('account', id, 'created', `${code} ${name}`);
   persist();
-  return rowsFrom(db.exec(`SELECT * FROM accounts WHERE id = ${id}`))[0];
+  return queryAll(`SELECT * FROM accounts WHERE id = ?`, [id])[0];
 }
 
 function updateAccount(id, payload) {
   assertDb();
-  const existing = rowsFrom(db.exec(`SELECT * FROM accounts WHERE id = ${Number(id)}`))[0];
+  const existing = queryAll(`SELECT * FROM accounts WHERE id = ?`, [Number(id)])[0];
   if (!existing) throw new Error('Account not found');
   const account_type = payload.account_type || existing.account_type;
   if (!ACCOUNT_TYPES.has(account_type)) throw new Error(`Invalid account type: ${account_type}`);
@@ -669,7 +715,7 @@ function updateAccount(id, payload) {
   );
   audit('account', id, 'updated');
   persist();
-  return rowsFrom(db.exec(`SELECT * FROM accounts WHERE id = ${Number(id)}`))[0];
+  return queryAll(`SELECT * FROM accounts WHERE id = ?`, [Number(id)])[0];
 }
 
 function createJournalEntry({ entry_date, memo = '', source_type = 'manual', source_id = null, lines }) {
@@ -704,42 +750,39 @@ function createJournalEntry({ entry_date, memo = '', source_type = 'manual', sou
     );
   });
   audit('journal', entryId, 'created', memo);
-  persist();
+  flushPersist();
   return getJournalEntry(entryId);
 }
 
 function getJournalEntry(id) {
   assertDb();
-  const entry = rowsFrom(
-    db.exec(`SELECT * FROM journal_entries WHERE id = ${Number(id)} AND deleted_at IS NULL`)
-  )[0];
+  const entry = queryAll(`SELECT * FROM journal_entries WHERE id = ? AND deleted_at IS NULL`, [Number(id)])[0];
   if (!entry) return null;
-  entry.lines = rowsFrom(
-    db.exec(
-      `SELECT jl.*, a.code AS account_code, a.name AS account_name
+  entry.lines = queryAll(`SELECT jl.*, a.code AS account_code, a.name AS account_name
        FROM journal_lines jl
        JOIN accounts a ON a.id = jl.account_id
-       WHERE jl.entry_id = ${Number(id)}
-       ORDER BY jl.id`
-    )
-  );
+       WHERE jl.entry_id = ?
+       ORDER BY jl.id`, [Number(id)]);
   return entry;
 }
 
 function listJournalEntries({ from = '', to = '' } = {}) {
   assertDb();
+  const params = [];
   let sql = `SELECT * FROM journal_entries WHERE deleted_at IS NULL`;
-  if (from) sql += ` AND entry_date >= '${String(from).replace(/'/g, '')}'`;
-  if (to) sql += ` AND entry_date <= '${String(to).replace(/'/g, '')}'`;
+  if (from) {
+    sql += ` AND entry_date >= ?`;
+    params.push(String(from));
+  }
+  if (to) {
+    sql += ` AND entry_date <= ?`;
+    params.push(String(to));
+  }
   sql += ` ORDER BY entry_date DESC, id DESC`;
-  return rowsFrom(db.exec(sql)).map((entry) => {
-    entry.lines = rowsFrom(
-      db.exec(
-        `SELECT jl.*, a.code AS account_code, a.name AS account_name
+  return queryAll(sql, params).map((entry) => {
+    entry.lines = queryAll(`SELECT jl.*, a.code AS account_code, a.name AS account_name
          FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
-         WHERE jl.entry_id = ${entry.id} ORDER BY jl.id`
-      )
-    );
+         WHERE jl.entry_id = ? ORDER BY jl.id`, [entry.id]);
     entry.total = money(entry.lines.reduce((s, l) => s + Number(l.debit || 0), 0));
     return entry;
   });
@@ -749,14 +792,21 @@ function accountBalances({ from = '', to = '' } = {}) {
   assertDb();
   const accounts = listAccounts({ activeOnly: false });
   return accounts.map((account) => {
+    const params = [account.id];
     let sql = `
       SELECT COALESCE(SUM(jl.debit),0) AS debits, COALESCE(SUM(jl.credit),0) AS credits
       FROM journal_lines jl
       JOIN journal_entries je ON je.id = jl.entry_id
-      WHERE je.deleted_at IS NULL AND jl.account_id = ${account.id}`;
-    if (from) sql += ` AND je.entry_date >= '${String(from).replace(/'/g, '')}'`;
-    if (to) sql += ` AND je.entry_date <= '${String(to).replace(/'/g, '')}'`;
-    const row = rowsFrom(db.exec(sql))[0] || { debits: 0, credits: 0 };
+      WHERE je.deleted_at IS NULL AND jl.account_id = ?`;
+    if (from) {
+      sql += ` AND je.entry_date >= ?`;
+      params.push(String(from));
+    }
+    if (to) {
+      sql += ` AND je.entry_date <= ?`;
+      params.push(String(to));
+    }
+    const row = queryAll(sql, params)[0] || { debits: 0, credits: 0 };
     const debits = money(row.debits);
     const credits = money(row.credits);
     let balance = 0;
@@ -868,13 +918,9 @@ function mapCustomerRow(row) {
 }
 
 function listCustomerContacts(customerId) {
-  return rowsFrom(
-    db.exec(
-      `SELECT * FROM customer_contacts
-       WHERE customer_id = ${Number(customerId)} AND deleted_at IS NULL
-       ORDER BY is_primary DESC, name COLLATE NOCASE, id`
-    )
-  ).map((c) => ({
+  return queryAll(`SELECT * FROM customer_contacts
+       WHERE customer_id = ? AND deleted_at IS NULL
+       ORDER BY is_primary DESC, name COLLATE NOCASE, id`, [Number(customerId)]).map((c) => ({
     ...c,
     is_primary: Number(c.is_primary) === 1,
     is_billing: Number(c.is_billing) === 1,
@@ -885,13 +931,9 @@ function listCustomerContacts(customerId) {
 }
 
 function listCustomerAccounts(customerId) {
-  return rowsFrom(
-    db.exec(
-      `SELECT * FROM customer_accounts
-       WHERE customer_id = ${Number(customerId)} AND deleted_at IS NULL
-       ORDER BY is_default DESC, label COLLATE NOCASE, id`
-    )
-  ).map((a) => ({
+  return queryAll(`SELECT * FROM customer_accounts
+       WHERE customer_id = ? AND deleted_at IS NULL
+       ORDER BY is_default DESC, label COLLATE NOCASE, id`, [Number(customerId)]).map((a) => ({
     ...a,
     is_default: Number(a.is_default) === 1,
   }));
@@ -1009,10 +1051,9 @@ function customerPayloadFields(payload, existing = {}) {
 function assertExternalCrmId(externalId, exceptId) {
   const value = String(externalId || '').trim();
   if (!value) return;
-  const row = rowsFrom(
-    db.exec(
-      `SELECT id FROM customers WHERE deleted_at IS NULL AND external_crm_id = '${value.replace(/'/g, "''")}' LIMIT 1`
-    )
+  const row = queryAll(
+    `SELECT id FROM customers WHERE deleted_at IS NULL AND external_crm_id = ? LIMIT 1`,
+    [value]
   )[0];
   if (row && Number(row.id) !== Number(exceptId || 0)) {
     throw new Error('Another customer already uses this external CRM id');
@@ -1021,22 +1062,24 @@ function assertExternalCrmId(externalId, exceptId) {
 
 function listCustomers({ search = '' } = {}) {
   assertDb();
+  const params = [];
   let sql = `SELECT * FROM customers WHERE deleted_at IS NULL`;
   if (search) {
-    const q = String(search).replace(/'/g, "''").toLowerCase();
-    sql += ` AND (lower(name) LIKE '%${q}%' OR lower(contact) LIKE '%${q}%' OR lower(email) LIKE '%${q}%'
-      OR lower(account_number) LIKE '%${q}%' OR lower(phone) LIKE '%${q}%' OR lower(billing_email) LIKE '%${q}%'
-      OR lower(industry) LIKE '%${q}%' OR lower(owner) LIKE '%${q}%' OR lower(tags) LIKE '%${q}%'
-      OR lower(external_crm_id) LIKE '%${q}%')`;
+    const like = `%${String(search).toLowerCase()}%`;
+    sql += ` AND (lower(name) LIKE ? OR lower(contact) LIKE ? OR lower(email) LIKE ?
+      OR lower(account_number) LIKE ? OR lower(phone) LIKE ? OR lower(billing_email) LIKE ?
+      OR lower(industry) LIKE ? OR lower(owner) LIKE ? OR lower(tags) LIKE ?
+      OR lower(external_crm_id) LIKE ?)`;
+    params.push(like, like, like, like, like, like, like, like, like, like);
   }
   sql += ` ORDER BY name COLLATE NOCASE`;
-  return rowsFrom(db.exec(sql)).map(mapCustomerRow);
+  return queryAll(sql, params).map(mapCustomerRow);
 }
 
 function getCustomer(id) {
   assertDb();
   const row = mapCustomerRow(
-    rowsFrom(db.exec(`SELECT * FROM customers WHERE id = ${Number(id)} AND deleted_at IS NULL`))[0]
+    queryAll(`SELECT * FROM customers WHERE id = ? AND deleted_at IS NULL`, [Number(id)])[0]
   );
   if (!row) return null;
   return {
@@ -1197,13 +1240,15 @@ function deleteCustomer(id) {
 
 function listVendors({ search = '' } = {}) {
   assertDb();
+  const params = [];
   let sql = `SELECT * FROM vendors WHERE deleted_at IS NULL`;
   if (search) {
-    const q = String(search).replace(/'/g, "''").toLowerCase();
-    sql += ` AND (lower(name) LIKE '%${q}%' OR lower(contact) LIKE '%${q}%')`;
+    const like = `%${String(search).toLowerCase()}%`;
+    sql += ` AND (lower(name) LIKE ? OR lower(contact) LIKE ?)`;
+    params.push(like, like);
   }
   sql += ` ORDER BY name COLLATE NOCASE`;
-  return rowsFrom(db.exec(sql)).map((v) => ({
+  return queryAll(sql, params).map((v) => ({
     ...v,
     tin_on_file: Number(v.tin_on_file) === 1,
     is_1099: Number(v.is_1099) === 1,
@@ -1212,7 +1257,7 @@ function listVendors({ search = '' } = {}) {
 
 function getVendor(id) {
   assertDb();
-  const v = rowsFrom(db.exec(`SELECT * FROM vendors WHERE id = ${Number(id)} AND deleted_at IS NULL`))[0];
+  const v = queryAll(`SELECT * FROM vendors WHERE id = ? AND deleted_at IS NULL`, [Number(id)])[0];
   if (!v) return null;
   return { ...v, tin_on_file: Number(v.tin_on_file) === 1, is_1099: Number(v.is_1099) === 1 };
 }
@@ -1270,18 +1315,14 @@ function deleteVendor(id) {
 
 function vendorPayTotals(year) {
   const y = Number(year) || currentYear();
-  return rowsFrom(
-    db.exec(
-      `SELECT v.id, v.name, v.is_1099, v.tin_on_file,
+  return queryAll(`SELECT v.id, v.name, v.is_1099, v.tin_on_file,
               COALESCE(SUM(e.amount),0) AS paid
        FROM vendors v
        LEFT JOIN expenses e ON e.vendor_id = v.id AND e.deleted_at IS NULL
-         AND substr(e.date,1,4) = '${y}'
+         AND substr(e.date,1,4) = ?
        WHERE v.deleted_at IS NULL
        GROUP BY v.id
-       ORDER BY paid DESC, v.name COLLATE NOCASE`
-    )
-  ).map((row) => ({
+       ORDER BY paid DESC, v.name COLLATE NOCASE`, [y]).map((row) => ({
     ...row,
     is_1099: Number(row.is_1099) === 1,
     tin_on_file: Number(row.tin_on_file) === 1,
@@ -1354,38 +1395,31 @@ const INVOICE_DOC_PUBLIC =
 
 function issuedInvoiceDocument(invoiceId) {
   return (
-    rowsFrom(
-      db.exec(
-        `SELECT ${INVOICE_DOC_PUBLIC} FROM invoice_documents
-         WHERE invoice_id = ${Number(invoiceId)} AND kind = 'issued'
-         ORDER BY id ASC LIMIT 1`
-      )
+    queryAll(
+      `SELECT ${INVOICE_DOC_PUBLIC} FROM invoice_documents
+       WHERE invoice_id = ? AND kind = 'issued'
+       ORDER BY id ASC LIMIT 1`,
+      [Number(invoiceId)]
     )[0] || null
   );
 }
 
 function latestInvoiceDocument(invoiceId, kind) {
-  const kindSql = kind ? ` AND kind = '${String(kind).replace(/'/g, '')}'` : '';
-  return (
-    rowsFrom(
-      db.exec(
-        `SELECT ${INVOICE_DOC_PUBLIC} FROM invoice_documents
-         WHERE invoice_id = ${Number(invoiceId)}${kindSql}
-         ORDER BY id DESC LIMIT 1`
-      )
-    )[0] || null
-  );
+  const params = [Number(invoiceId)];
+  let sql = `SELECT ${INVOICE_DOC_PUBLIC} FROM invoice_documents WHERE invoice_id = ?`;
+  if (kind) {
+    sql += ` AND kind = ?`;
+    params.push(String(kind));
+  }
+  sql += ` ORDER BY id DESC LIMIT 1`;
+  return queryAll(sql, params)[0] || null;
 }
 
 function getInvoice(id) {
   assertDb();
-  const invoice = rowsFrom(
-    db.exec(`SELECT * FROM invoices WHERE id = ${Number(id)} AND deleted_at IS NULL`)
-  )[0];
+  const invoice = queryAll(`SELECT * FROM invoices WHERE id = ? AND deleted_at IS NULL`, [Number(id)])[0];
   if (!invoice) return null;
-  invoice.items = rowsFrom(
-    db.exec(`SELECT * FROM invoice_items WHERE invoice_id = ${Number(id)} ORDER BY id`)
-  ).map((item) => ({
+  invoice.items = queryAll(`SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY id`, [Number(id)]).map((item) => ({
     ...item,
     taxable: Number(item.taxable) !== 0,
     line_total: lineExtension(item),
@@ -1396,11 +1430,7 @@ function getInvoice(id) {
   invoice.latest_pdf = invoice.issued_pdf || latestInvoiceDocument(invoice.id);
   if (invoice.deal_id) {
     invoice.deal =
-      rowsFrom(
-        db.exec(
-          `SELECT id, name, stage, accounting_status FROM deals WHERE id = ${Number(invoice.deal_id)}`
-        )
-      )[0] || null;
+      queryAll(`SELECT id, name, stage, accounting_status FROM deals WHERE id = ?`, [Number(invoice.deal_id)])[0] || null;
   } else {
     invoice.deal = null;
   }
@@ -1409,20 +1439,26 @@ function getInvoice(id) {
 
 function listInvoices({ status = '', search = '' } = {}) {
   assertDb();
+  const params = [];
   let sql = `SELECT * FROM invoices WHERE deleted_at IS NULL`;
-  if (status) sql += ` AND status = '${String(status).replace(/'/g, '')}'`;
+  if (status) {
+    sql += ` AND status = ?`;
+    params.push(String(status));
+  }
   if (search) {
     const raw = String(search).trim();
     const invMatch = raw.match(/^inv-\d{4}-(\d+)$/i);
     if (invMatch) {
-      sql += ` AND id = ${Number(invMatch[1])}`;
+      sql += ` AND id = ?`;
+      params.push(Number(invMatch[1]));
     } else {
-      const q = raw.replace(/'/g, "''").toLowerCase();
-      sql += ` AND (lower(customer_name) LIKE '%${q}%' OR lower(notes) LIKE '%${q}%' OR lower(po_number) LIKE '%${q}%')`;
+      const like = `%${raw.toLowerCase()}%`;
+      sql += ` AND (lower(customer_name) LIKE ? OR lower(notes) LIKE ? OR lower(po_number) LIKE ?)`;
+      params.push(like, like, like);
     }
   }
   sql += ` ORDER BY issue_date DESC, id DESC`;
-  return rowsFrom(db.exec(sql)).map(summarizeInvoice);
+  return queryAll(sql, params).map(summarizeInvoice);
 }
 
 function replaceInvoiceItems(invoiceId, items) {
@@ -1477,13 +1513,9 @@ function computeInvoiceTotals(items, taxable, rate, discountAmount) {
 
 function getIssuedInvoiceModel(invoiceId) {
   assertDb();
-  const row = rowsFrom(
-    db.exec(
-      `SELECT render_json FROM invoice_documents
-       WHERE invoice_id = ${Number(invoiceId)} AND kind = 'issued'
-       ORDER BY id ASC LIMIT 1`
-    )
-  )[0];
+  const row = queryAll(`SELECT render_json FROM invoice_documents
+       WHERE invoice_id = ? AND kind = 'issued'
+       ORDER BY id ASC LIMIT 1`, [Number(invoiceId)])[0];
   if (!row || !row.render_json) return null;
   try {
     return JSON.parse(row.render_json);
@@ -1547,9 +1579,7 @@ function postInvoiceJournal(invoice) {
       if (!amount) return;
       let accountId = revenue;
       if (item.product_id) {
-        const product = rowsFrom(
-          db.exec(`SELECT income_account_id FROM products WHERE id = ${Number(item.product_id)} AND deleted_at IS NULL`)
-        )[0];
+        const product = queryAll(`SELECT income_account_id FROM products WHERE id = ? AND deleted_at IS NULL`, [Number(item.product_id)])[0];
         if (product?.income_account_id) accountId = product.income_account_id;
       }
       buckets.set(accountId, money((buckets.get(accountId) || 0) + netRevenue * (amount / gross)));
@@ -1708,6 +1738,7 @@ function createInvoice(payload) {
   const saved = getInvoice(id);
   if (crmApi) crmApi.onInvoiceSaved(saved, null);
   else persist();
+  if (saved.status === 'sent' || saved.status === 'paid') flushPersist();
   return getInvoice(id);
 }
 
@@ -1757,6 +1788,7 @@ function updateInvoice(id, payload) {
       const saved = getInvoice(id);
       if (crmApi) crmApi.onInvoiceSaved(saved, existing.status);
       else persist();
+      flushPersist();
       return getInvoice(id);
     }
     throw new Error('Posted invoices cannot be edited. A sent invoice can be marked paid without changing its lines.');
@@ -1859,6 +1891,7 @@ function updateInvoice(id, payload) {
   const savedInvoice = getInvoice(id);
   if (crmApi) crmApi.onInvoiceSaved(savedInvoice, existing.status);
   else persist();
+  if (savedInvoice.status === 'sent' || savedInvoice.status === 'paid') flushPersist();
   return getInvoice(id);
 }
 
@@ -1883,31 +1916,32 @@ function listExpenses({ search = '', account_id = '' } = {}) {
     LEFT JOIN customers c ON c.id = e.customer_id
     LEFT JOIN deals d ON d.id = e.deal_id
     WHERE e.deleted_at IS NULL`;
-  if (account_id) sql += ` AND e.account_id = ${Number(account_id)}`;
+  const params = [];
+  if (account_id) {
+    sql += ` AND e.account_id = ?`;
+    params.push(Number(account_id));
+  }
   if (search) {
-    const q = String(search).replace(/'/g, "''").toLowerCase();
-    sql += ` AND (lower(e.notes) LIKE '%${q}%' OR lower(e.category) LIKE '%${q}%' OR lower(COALESCE(v.name,'')) LIKE '%${q}%'
-      OR lower(COALESCE(c.name,'')) LIKE '%${q}%' OR lower(COALESCE(d.name,'')) LIKE '%${q}%')`;
+    const like = `%${String(search).toLowerCase()}%`;
+    sql += ` AND (lower(e.notes) LIKE ? OR lower(e.category) LIKE ? OR lower(COALESCE(v.name,'')) LIKE ?
+      OR lower(COALESCE(c.name,'')) LIKE ? OR lower(COALESCE(d.name,'')) LIKE ?)`;
+    params.push(like, like, like, like, like);
   }
   sql += ` ORDER BY e.date DESC, e.id DESC`;
-  return rowsFrom(db.exec(sql));
+  return queryAll(sql, params);
 }
 
 function getExpense(id) {
   assertDb();
   return (
-    rowsFrom(
-      db.exec(
-        `SELECT e.*, a.code AS account_code, a.name AS account_name, v.name AS vendor_name,
+    queryAll(`SELECT e.*, a.code AS account_code, a.name AS account_name, v.name AS vendor_name,
                 c.name AS customer_name, d.name AS deal_name
          FROM expenses e
          LEFT JOIN accounts a ON a.id = e.account_id
          LEFT JOIN vendors v ON v.id = e.vendor_id
          LEFT JOIN customers c ON c.id = e.customer_id
          LEFT JOIN deals d ON d.id = e.deal_id
-         WHERE e.id = ${Number(id)} AND e.deleted_at IS NULL`
-      )
-    )[0] || null
+         WHERE e.id = ? AND e.deleted_at IS NULL`, [Number(id)])[0] || null
   );
 }
 
@@ -1938,7 +1972,7 @@ function expenseLinks(payload, existing = {}) {
     payload.deal_id !== undefined ? Number(payload.deal_id) || null : existing.deal_id ? Number(existing.deal_id) : null;
   if (customer_id && !getCustomer(customer_id)) throw new Error('Customer not found');
   if (deal_id) {
-    const deal = rowsFrom(db.exec(`SELECT id, customer_id FROM deals WHERE id = ${Number(deal_id)} AND deleted_at IS NULL`))[0];
+    const deal = queryAll(`SELECT id, customer_id FROM deals WHERE id = ? AND deleted_at IS NULL`, [Number(deal_id)])[0];
     if (!deal) throw new Error('Deal not found');
     if (customer_id && Number(deal.customer_id) !== Number(customer_id)) {
       throw new Error('Deal belongs to a different customer');
@@ -2371,7 +2405,7 @@ function syncComplianceCalendar(taxYear) {
   const profile = getEntityProfile();
   const books = booksRevenueExpenses(year);
   const defs = buildComplianceDefs(profile, year, books);
-  const existing = rowsFrom(db.exec(`SELECT * FROM compliance_items WHERE tax_year = ${year}`));
+  const existing = queryAll(`SELECT * FROM compliance_items WHERE tax_year = ?`, [year]);
   const byKey = new Map(existing.map((r) => [r.item_key, r]));
   defs.forEach((def) => {
     const prior = byKey.get(def.item_key);
@@ -2399,9 +2433,7 @@ function syncComplianceCalendar(taxYear) {
 function listComplianceItems(taxYear) {
   assertDb();
   const year = Number(taxYear) || currentYear();
-  return rowsFrom(
-    db.exec(`SELECT * FROM compliance_items WHERE tax_year = ${year} ORDER BY due_date, id`)
-  );
+  return queryAll(`SELECT * FROM compliance_items WHERE tax_year = ? ORDER BY due_date, id`, [year]);
 }
 
 function updateComplianceItem(id, status) {
@@ -2413,21 +2445,17 @@ function updateComplianceItem(id, status) {
     [value, value, Number(id)]
   );
   persist();
-  return rowsFrom(db.exec(`SELECT * FROM compliance_items WHERE id = ${Number(id)}`))[0];
+  return queryAll(`SELECT * FROM compliance_items WHERE id = ?`, [Number(id)])[0];
 }
 
 function salesTaxSummary(year) {
   const y = Number(year) || currentYear();
-  const rows = rowsFrom(
-    db.exec(
-      `SELECT COALESCE(SUM(taxable_subtotal),0) AS taxable_sales,
+  const rows = queryAll(`SELECT COALESCE(SUM(taxable_subtotal),0) AS taxable_sales,
               COALESCE(SUM(sales_tax_amount),0) AS tax_collected,
               COUNT(*) AS invoice_count
        FROM invoices
        WHERE deleted_at IS NULL AND taxable = 1 AND status IN ('sent','paid')
-         AND substr(issue_date,1,4)='${y}'`
-    )
-  )[0];
+         AND substr(issue_date,1,4)=?`, [String(y)])[0];
   const profile = getEntityProfile();
   const revenue = booksRevenueExpenses(y).revenue;
   return {
@@ -2495,39 +2523,29 @@ function getTaxAccounting(taxYear) {
 
 function listAuditEvents({ limit = 100 } = {}) {
   assertDb();
-  return rowsFrom(
-    db.exec(`SELECT * FROM audit_events ORDER BY id DESC LIMIT ${Math.min(Number(limit) || 100, 500)}`)
-  );
+  return queryAll(`SELECT * FROM audit_events ORDER BY id DESC LIMIT ?`, [Math.min(Number(limit) || 100, 500)]);
 }
 
 function monthlyResults(year) {
   const y = String(Number(year) || currentYear());
-  const rows = rowsFrom(
-    db.exec(
-      `SELECT substr(je.entry_date, 1, 7) AS ym, a.account_type AS account_type,
+  const rows = queryAll(`SELECT substr(je.entry_date, 1, 7) AS ym, a.account_type AS account_type,
               COALESCE(SUM(jl.credit), 0) AS credits, COALESCE(SUM(jl.debit), 0) AS debits
        FROM journal_lines jl
        JOIN journal_entries je ON je.id = jl.entry_id
        JOIN accounts a ON a.id = jl.account_id
        WHERE je.deleted_at IS NULL
-         AND substr(je.entry_date, 1, 4) = '${y}'
+         AND substr(je.entry_date, 1, 4) = ?
          AND a.account_type IN ('income', 'expense', 'cogs')
-       GROUP BY ym, a.account_type`
-    )
-  );
-  const cashRows = rowsFrom(
-    db.exec(
-      `SELECT substr(je.entry_date, 1, 7) AS ym,
+       GROUP BY ym, a.account_type`, [y]);
+  const cashRows = queryAll(`SELECT substr(je.entry_date, 1, 7) AS ym,
               COALESCE(SUM(jl.debit), 0) AS debits, COALESCE(SUM(jl.credit), 0) AS credits
        FROM journal_lines jl
        JOIN journal_entries je ON je.id = jl.entry_id
        JOIN accounts a ON a.id = jl.account_id
        WHERE je.deleted_at IS NULL
-         AND substr(je.entry_date, 1, 4) = '${y}'
+         AND substr(je.entry_date, 1, 4) = ?
          AND a.code = '1000'
-       GROUP BY ym`
-    )
-  );
+       GROUP BY ym`, [y]);
   const labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return labels.map((label, index) => {
     const ym = `${y}-${String(index + 1).padStart(2, '0')}`;
@@ -2572,23 +2590,17 @@ function listWorkLogs({ customer_id } = {}) {
   assertDb();
   const customerId = Number(customer_id);
   if (!customerId) return [];
-  return rowsFrom(
-    db.exec(
-      `SELECT w.*, a.code AS account_code, a.name AS account_name
+  return queryAll(`SELECT w.*, a.code AS account_code, a.name AS account_name
        FROM work_logs w
        LEFT JOIN accounts a ON a.id = w.account_id
-       WHERE w.deleted_at IS NULL AND w.customer_id = ${customerId}
-       ORDER BY w.work_date DESC, w.id DESC`
-    )
-  ).map(mapWorkLog);
+       WHERE w.deleted_at IS NULL AND w.customer_id = ?
+       ORDER BY w.work_date DESC, w.id DESC`, [customerId]).map(mapWorkLog);
 }
 
 function createWorkLog(payload = {}) {
   assertDb();
   const customerId = Number(payload.customer_id);
-  const customer = rowsFrom(
-    db.exec(`SELECT id FROM customers WHERE id = ${customerId} AND deleted_at IS NULL`)
-  )[0];
+  const customer = queryAll(`SELECT id FROM customers WHERE id = ? AND deleted_at IS NULL`, [customerId])[0];
   if (!customer) throw new Error('Customer not found');
   const description = String(payload.description || '').trim();
   if (!description) throw new Error('Description is required');
@@ -2604,7 +2616,7 @@ function createWorkLog(payload = {}) {
   let accountId = null;
   if (payload.account_id) {
     accountId = Number(payload.account_id);
-    const account = rowsFrom(db.exec(`SELECT id FROM accounts WHERE id = ${accountId} AND is_active = 1`))[0];
+    const account = queryAll(`SELECT id FROM accounts WHERE id = ? AND is_active = 1`, [accountId])[0];
     if (!account) throw new Error('Account not found');
   }
   db.run(
@@ -2616,20 +2628,16 @@ function createWorkLog(payload = {}) {
   audit('work_log', id, 'created', description);
   persist();
   return mapWorkLog(
-    rowsFrom(
-      db.exec(
-        `SELECT w.*, a.code AS account_code, a.name AS account_name
+    queryAll(`SELECT w.*, a.code AS account_code, a.name AS account_name
          FROM work_logs w
          LEFT JOIN accounts a ON a.id = w.account_id
-         WHERE w.id = ${id}`
-      )
-    )[0]
+         WHERE w.id = ?`, [id])[0]
   );
 }
 
 function deleteWorkLog(id) {
   assertDb();
-  const row = rowsFrom(db.exec(`SELECT * FROM work_logs WHERE id = ${Number(id)} AND deleted_at IS NULL`))[0];
+  const row = queryAll(`SELECT * FROM work_logs WHERE id = ? AND deleted_at IS NULL`, [Number(id)])[0];
   if (!row) throw new Error('Work log not found');
   db.run(`UPDATE work_logs SET deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`, [
     Number(id),
@@ -2663,6 +2671,7 @@ function dashboard(year) {
 module.exports = {
   initDatabase,
   persist,
+  flushPersist,
   getDatabasePath,
   listLinkedDatabases,
   linkDatabase,
@@ -2782,6 +2791,7 @@ module.exports = {
 crmApi = require('./crm').createCrm({
   getDb: () => db,
   rowsFrom,
+  queryAll,
   assertDb,
   persist,
   lastId,
@@ -2800,6 +2810,7 @@ crmApi = require('./crm').createCrm({
 workApi = require('./client-work').createClientWork({
   getDb: () => db,
   rowsFrom,
+  queryAll,
   assertDb,
   persist,
   lastId,

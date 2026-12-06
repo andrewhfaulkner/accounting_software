@@ -15,6 +15,7 @@ function createClientWork(ctx) {
   const {
     getDb,
     rowsFrom,
+    queryAll,
     assertDb,
     persist,
     lastId,
@@ -39,6 +40,9 @@ function createClientWork(ctx) {
   }
 
   function ensureColumn(table, column, ddl) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(column)) {
+      throw new Error('Invalid column change');
+    }
     const names = rowsFrom(db().exec(`PRAGMA table_info(${table})`)).map((columnInfo) => columnInfo.name);
     if (!names.includes(column)) db().run(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
   }
@@ -209,14 +213,10 @@ function createClientWork(ctx) {
     const dealId = source.deal_id ? Number(source.deal_id) : null;
     const quoteId = source.quote_id ? Number(source.quote_id) : null;
     if (dealId) {
-      const existing = rowsFrom(
-        db().exec(`SELECT id FROM engagements WHERE deal_id = ${dealId} AND deleted_at IS NULL`)
-      )[0];
+      const existing = queryAll(`SELECT id FROM engagements WHERE deal_id = ? AND deleted_at IS NULL`, [dealId])[0];
       if (existing) return getEngagement(existing.id);
     } else if (quoteId) {
-      const existing = rowsFrom(
-        db().exec(`SELECT id FROM engagements WHERE quote_id = ${quoteId} AND deleted_at IS NULL`)
-      )[0];
+      const existing = queryAll(`SELECT id FROM engagements WHERE quote_id = ? AND deleted_at IS NULL`, [quoteId])[0];
       if (existing) return getEngagement(existing.id);
     }
     const type = inferType(source);
@@ -260,7 +260,7 @@ function createClientWork(ctx) {
   function getMember(id) {
     return (
       mapMember(
-        rowsFrom(db().exec(`SELECT * FROM team_members WHERE id = ${Number(id)} AND deleted_at IS NULL`))[0]
+        queryAll(`SELECT * FROM team_members WHERE id = ? AND deleted_at IS NULL`, [Number(id)])[0]
       ) || null
     );
   }
@@ -369,50 +369,33 @@ function createClientWork(ctx) {
 
   function deferredBalance(engagementId) {
     const id = Number(engagementId);
-    const receipts = rowsFrom(
-      db().exec(`SELECT COALESCE(SUM(amount),0) AS amount FROM retainer_receipts WHERE engagement_id = ${id}`)
-    )[0];
-    const recognized = rowsFrom(
-      db().exec(`SELECT COALESCE(SUM(amount),0) AS amount FROM retainer_recognitions WHERE engagement_id = ${id}`)
-    )[0];
-    const deferredInvoices = rowsFrom(
-      db().exec(
-        `SELECT COALESCE(SUM(total - sales_tax_amount),0) AS amount
+    const receipts = queryAll(`SELECT COALESCE(SUM(amount),0) AS amount FROM retainer_receipts WHERE engagement_id = ?`, [id])[0];
+    const recognized = queryAll(`SELECT COALESCE(SUM(amount),0) AS amount FROM retainer_recognitions WHERE engagement_id = ?`, [id])[0];
+    const deferredInvoices = queryAll(`SELECT COALESCE(SUM(total - sales_tax_amount),0) AS amount
          FROM invoices
-         WHERE deleted_at IS NULL AND engagement_id = ${id}
-           AND defer_on_post = 1 AND journal_entry_id IS NOT NULL AND status != 'void'`
-      )
-    )[0];
+         WHERE deleted_at IS NULL AND engagement_id = ?
+           AND defer_on_post = 1 AND journal_entry_id IS NOT NULL AND status != 'void'`, [id])[0];
     return money(Number(receipts?.amount || 0) + Number(deferredInvoices?.amount || 0) - Number(recognized?.amount || 0));
   }
 
   function burnFor(row) {
     const id = Number(row.id);
     const period = monthKey(today());
-    const time = rowsFrom(
-      db().exec(
-        `SELECT
-           COALESCE(SUM(CASE WHEN timer_started_at IS NULL THEN hours ELSE 0 END),0) AS hours,
-           COALESCE(SUM(CASE WHEN timer_started_at IS NULL THEN hours * cost_rate ELSE 0 END),0) AS labor_cost,
-           COALESCE(SUM(CASE WHEN timer_started_at IS NULL AND billable = 1 AND status = 'approved' AND invoice_id IS NULL THEN hours * bill_rate ELSE 0 END),0) AS unbilled,
-           COALESCE(SUM(CASE WHEN timer_started_at IS NULL AND substr(work_date,1,7) = '${period}' THEN hours ELSE 0 END),0) AS period_hours,
-           COALESCE(SUM(CASE WHEN timer_started_at IS NULL AND billable = 1 AND substr(work_date,1,7) = '${period}' THEN hours * bill_rate ELSE 0 END),0) AS period_amount
-         FROM time_entries
-         WHERE deleted_at IS NULL AND engagement_id = ${id}`
-      )
+    const time = queryAll(
+      `SELECT
+         COALESCE(SUM(CASE WHEN timer_started_at IS NULL THEN hours ELSE 0 END),0) AS hours,
+         COALESCE(SUM(CASE WHEN timer_started_at IS NULL THEN hours * cost_rate ELSE 0 END),0) AS labor_cost,
+         COALESCE(SUM(CASE WHEN timer_started_at IS NULL AND billable = 1 AND status = 'approved' AND invoice_id IS NULL THEN hours * bill_rate ELSE 0 END),0) AS unbilled,
+         COALESCE(SUM(CASE WHEN timer_started_at IS NULL AND substr(work_date,1,7) = ? THEN hours ELSE 0 END),0) AS period_hours,
+         COALESCE(SUM(CASE WHEN timer_started_at IS NULL AND billable = 1 AND substr(work_date,1,7) = ? THEN hours * bill_rate ELSE 0 END),0) AS period_amount
+       FROM time_entries
+       WHERE deleted_at IS NULL AND engagement_id = ?`,
+      [period, period, id]
     )[0] || {};
-    const pass = rowsFrom(
-      db().exec(
-        `SELECT COALESCE(SUM(amount),0) AS cost FROM expenses
-         WHERE deleted_at IS NULL AND pass_through = 1 AND engagement_id = ${id}`
-      )
-    )[0] || {};
-    const openTasks = rowsFrom(
-      db().exec(
-        `SELECT COUNT(*) AS c FROM engagement_tasks
-         WHERE deleted_at IS NULL AND engagement_id = ${id} AND status != 'done'`
-      )
-    )[0];
+    const pass = queryAll(`SELECT COALESCE(SUM(amount),0) AS cost FROM expenses
+         WHERE deleted_at IS NULL AND pass_through = 1 AND engagement_id = ?`, [id])[0] || {};
+    const openTasks = queryAll(`SELECT COUNT(*) AS c FROM engagement_tasks
+         WHERE deleted_at IS NULL AND engagement_id = ? AND status != 'done'`, [id])[0];
     const lifetimeHours = money(time.hours);
     const lifetimeCost = money(Number(time.labor_cost || 0) + Number(pass.cost || 0));
     const periodHours = money(time.period_hours);
@@ -479,32 +462,42 @@ function createClientWork(ctx) {
     };
   }
 
-  function engagementSelect(where) {
-    return rowsFrom(
-      db().exec(
-        `SELECT e.*, c.name AS customer_name
-         FROM engagements e
-         JOIN customers c ON c.id = e.customer_id
-         WHERE e.deleted_at IS NULL${where}`
-      )
+  function engagementSelect(whereSql, params = []) {
+    return queryAll(
+      `SELECT e.*, c.name AS customer_name
+       FROM engagements e
+       JOIN customers c ON c.id = e.customer_id
+       WHERE e.deleted_at IS NULL${whereSql}`,
+      params
     );
   }
 
   function listEngagements({ search = '', customer_id = '', status = '', engagement_type = '' } = {}) {
+    const params = [];
     let where = '';
-    if (customer_id) where += ` AND e.customer_id = ${Number(customer_id)}`;
-    if (status) where += ` AND e.status = '${q(String(status).toLowerCase())}'`;
-    if (engagement_type) where += ` AND e.engagement_type = '${q(String(engagement_type).toLowerCase())}'`;
+    if (customer_id) {
+      where += ` AND e.customer_id = ?`;
+      params.push(Number(customer_id));
+    }
+    if (status) {
+      where += ` AND e.status = ?`;
+      params.push(String(status).toLowerCase());
+    }
+    if (engagement_type) {
+      where += ` AND e.engagement_type = ?`;
+      params.push(String(engagement_type).toLowerCase());
+    }
     if (search) {
-      const needle = q(String(search).trim().toLowerCase());
-      where += ` AND (lower(e.name) LIKE '%${needle}%' OR lower(c.name) LIKE '%${needle}%')`;
+      const like = `%${String(search).trim().toLowerCase()}%`;
+      where += ` AND (lower(e.name) LIKE ? OR lower(c.name) LIKE ?)`;
+      params.push(like, like);
     }
     where += ` ORDER BY CASE e.status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END, c.name, e.name`;
-    return engagementSelect(where).map((row) => mapEngagement(row, true));
+    return engagementSelect(where, params).map((row) => mapEngagement(row, true));
   }
 
   function getEngagement(id) {
-    const row = engagementSelect(` AND e.id = ${Number(id)}`)[0];
+    const row = engagementSelect(` AND e.id = ?`, [Number(id)])[0];
     if (!row) return null;
     const engagement = mapEngagement(row, true);
     engagement.tasks = listTasks({ engagement_id: id });
@@ -629,11 +622,18 @@ function createClientWork(ctx) {
   }
 
   function listTasks({ engagement_id = '', customer_id = '' } = {}) {
+    const params = [];
     let sql = `SELECT * FROM engagement_tasks WHERE deleted_at IS NULL`;
-    if (engagement_id) sql += ` AND engagement_id = ${Number(engagement_id)}`;
-    if (customer_id) sql += ` AND customer_id = ${Number(customer_id)}`;
+    if (engagement_id) {
+      sql += ` AND engagement_id = ?`;
+      params.push(Number(engagement_id));
+    }
+    if (customer_id) {
+      sql += ` AND customer_id = ?`;
+      params.push(Number(customer_id));
+    }
     sql += ` ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, id`;
-    return rowsFrom(db().exec(sql)).map(mapTask);
+    return queryAll(sql, params).map(mapTask);
   }
 
   function createTask(payload) {
@@ -662,12 +662,12 @@ function createClientWork(ctx) {
     const id = lastId();
     audit('engagement_task', id, 'created', description);
     persist();
-    return mapTask(rowsFrom(db().exec(`SELECT * FROM engagement_tasks WHERE id = ${id}`))[0]);
+    return mapTask(queryAll(`SELECT * FROM engagement_tasks WHERE id = ?`, [id])[0]);
   }
 
   function updateTask(id, payload) {
     const existing = mapTask(
-      rowsFrom(db().exec(`SELECT * FROM engagement_tasks WHERE id = ${Number(id)} AND deleted_at IS NULL`))[0]
+      queryAll(`SELECT * FROM engagement_tasks WHERE id = ? AND deleted_at IS NULL`, [Number(id)])[0]
     );
     if (!existing) throw new Error('Task not found');
     const description = String(payload.description ?? existing.description).trim();
@@ -683,13 +683,11 @@ function createClientWork(ctx) {
     );
     audit('engagement_task', id, 'updated', description);
     persist();
-    return mapTask(rowsFrom(db().exec(`SELECT * FROM engagement_tasks WHERE id = ${Number(id)}`))[0]);
+    return mapTask(queryAll(`SELECT * FROM engagement_tasks WHERE id = ?`, [Number(id)])[0]);
   }
 
   function deleteTask(id) {
-    const existing = rowsFrom(
-      db().exec(`SELECT * FROM engagement_tasks WHERE id = ${Number(id)} AND deleted_at IS NULL`)
-    )[0];
+    const existing = queryAll(`SELECT * FROM engagement_tasks WHERE id = ? AND deleted_at IS NULL`, [Number(id)])[0];
     if (!existing) throw new Error('Task not found');
     db().run(`UPDATE engagement_tasks SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE id=?`, [Number(id)]);
     audit('engagement_task', id, 'deleted', existing.description || '');
@@ -746,21 +744,32 @@ function createClientWork(ctx) {
   }
 
   function listTime({ customer_id = '', engagement_id = '', status = '', search = '', unbilled = false } = {}) {
+    const params = [];
     let where = '';
-    if (customer_id) where += ` AND t.customer_id = ${Number(customer_id)}`;
-    if (engagement_id) where += ` AND t.engagement_id = ${Number(engagement_id)}`;
-    if (status) where += ` AND t.status = '${q(String(status).toLowerCase())}'`;
+    if (customer_id) {
+      where += ` AND t.customer_id = ?`;
+      params.push(Number(customer_id));
+    }
+    if (engagement_id) {
+      where += ` AND t.engagement_id = ?`;
+      params.push(Number(engagement_id));
+    }
+    if (status) {
+      where += ` AND t.status = ?`;
+      params.push(String(status).toLowerCase());
+    }
     if (unbilled) where += ` AND t.invoice_id IS NULL AND t.billable = 1 AND t.status = 'approved' AND t.timer_started_at IS NULL`;
     if (search) {
-      const needle = q(String(search).trim().toLowerCase());
-      where += ` AND (lower(t.description) LIKE '%${needle}%' OR lower(c.name) LIKE '%${needle}%' OR lower(e.name) LIKE '%${needle}%' OR lower(t.member_name) LIKE '%${needle}%')`;
+      const like = `%${String(search).trim().toLowerCase()}%`;
+      where += ` AND (lower(t.description) LIKE ? OR lower(c.name) LIKE ? OR lower(e.name) LIKE ? OR lower(t.member_name) LIKE ?)`;
+      params.push(like, like, like, like);
     }
     where += ` ORDER BY CASE WHEN t.timer_started_at IS NULL THEN 1 ELSE 0 END, t.work_date DESC, t.id DESC`;
-    return rowsFrom(db().exec(timeSql(where))).map(mapTime);
+    return queryAll(timeSql(where), params).map(mapTime);
   }
 
   function getTime(id) {
-    return mapTime(rowsFrom(db().exec(timeSql(` AND t.id = ${Number(id)}`)))[0]) || null;
+    return mapTime(queryAll(timeSql(` AND t.id = ?`), [Number(id)])[0]) || null;
   }
 
   function ratesFor(payload, engagement, member) {
@@ -1140,13 +1149,9 @@ function createClientWork(ctx) {
     }
 
     if (includePass) {
-      const expenses = rowsFrom(
-        db().exec(
-          `SELECT * FROM expenses
-           WHERE deleted_at IS NULL AND pass_through = 1 AND engagement_id = ${engagement.id}
-             AND rebilled_invoice_id IS NULL`
-        )
-      );
+      const expenses = queryAll(`SELECT * FROM expenses
+           WHERE deleted_at IS NULL AND pass_through = 1 AND engagement_id = ?
+             AND rebilled_invoice_id IS NULL`, [engagement.id]);
       if (!expenses.length) throw new Error('No unreimbursed pass-through costs on this project');
       expenses.forEach((expense) => {
         const markup = money(expense.markup_percent || 0);
@@ -1255,40 +1260,42 @@ function createClientWork(ctx) {
 
   function economics({ customer_id = '', engagement_id = '', year } = {}) {
     const y = String(Number(year) || Number(today().slice(0, 4)));
-    let timeWhere = `deleted_at IS NULL AND timer_started_at IS NULL AND substr(work_date,1,4)='${y}'`;
-    let expenseWhere = `deleted_at IS NULL AND pass_through = 1 AND substr(date,1,4)='${y}'`;
-    let invoiceWhere = `deleted_at IS NULL AND status IN ('sent','paid') AND substr(issue_date,1,4)='${y}'`;
-    let recognitionWhere = `substr(recognition_date,1,4)='${y}'`;
+    const params = [y];
+    let timeWhere = `deleted_at IS NULL AND timer_started_at IS NULL AND substr(work_date,1,4)=?`;
+    let expenseWhere = `deleted_at IS NULL AND pass_through = 1 AND substr(date,1,4)=?`;
+    let invoiceWhere = `deleted_at IS NULL AND status IN ('sent','paid') AND substr(issue_date,1,4)=?`;
+    let recognitionWhere = `substr(recognition_date,1,4)=?`;
     if (customer_id) {
-      timeWhere += ` AND customer_id = ${Number(customer_id)}`;
-      expenseWhere += ` AND customer_id = ${Number(customer_id)}`;
-      invoiceWhere += ` AND customer_id = ${Number(customer_id)}`;
-      recognitionWhere += ` AND customer_id = ${Number(customer_id)}`;
+      timeWhere += ` AND customer_id = ?`;
+      expenseWhere += ` AND customer_id = ?`;
+      invoiceWhere += ` AND customer_id = ?`;
+      recognitionWhere += ` AND customer_id = ?`;
+      params.push(Number(customer_id));
     }
     if (engagement_id) {
-      timeWhere += ` AND engagement_id = ${Number(engagement_id)}`;
-      expenseWhere += ` AND engagement_id = ${Number(engagement_id)}`;
-      invoiceWhere += ` AND engagement_id = ${Number(engagement_id)}`;
-      recognitionWhere += ` AND engagement_id = ${Number(engagement_id)}`;
+      timeWhere += ` AND engagement_id = ?`;
+      expenseWhere += ` AND engagement_id = ?`;
+      invoiceWhere += ` AND engagement_id = ?`;
+      recognitionWhere += ` AND engagement_id = ?`;
+      params.push(Number(engagement_id));
     }
-    const time = rowsFrom(
-      db().exec(
-        `SELECT COALESCE(SUM(hours),0) AS hours,
-                COALESCE(SUM(CASE WHEN billable=1 THEN hours ELSE 0 END),0) AS billable_hours,
-                COALESCE(SUM(hours * cost_rate),0) AS labor_cost,
-                COALESCE(SUM(CASE WHEN billable=1 AND status='approved' AND invoice_id IS NULL THEN hours * bill_rate ELSE 0 END),0) AS unbilled
-         FROM time_entries WHERE ${timeWhere}`
-      )
+    const time = queryAll(
+      `SELECT COALESCE(SUM(hours),0) AS hours,
+              COALESCE(SUM(CASE WHEN billable=1 THEN hours ELSE 0 END),0) AS billable_hours,
+              COALESCE(SUM(hours * cost_rate),0) AS labor_cost,
+              COALESCE(SUM(CASE WHEN billable=1 AND status='approved' AND invoice_id IS NULL THEN hours * bill_rate ELSE 0 END),0) AS unbilled
+       FROM time_entries WHERE ${timeWhere}`,
+      params
     )[0] || {};
-    const pass = rowsFrom(db().exec(`SELECT COALESCE(SUM(amount),0) AS cost FROM expenses WHERE ${expenseWhere}`))[0] || {};
-    const recognized = rowsFrom(
-      db().exec(`SELECT COALESCE(SUM(amount),0) AS amount FROM retainer_recognitions WHERE ${recognitionWhere}`)
+    const pass = queryAll(`SELECT COALESCE(SUM(amount),0) AS cost FROM expenses WHERE ${expenseWhere}`, params)[0] || {};
+    const recognized = queryAll(
+      `SELECT COALESCE(SUM(amount),0) AS amount FROM retainer_recognitions WHERE ${recognitionWhere}`,
+      params
     )[0] || {};
-    const invoices = rowsFrom(
-      db().exec(
-        `SELECT status, subtotal, discount_amount, total, suppress_journal, defer_on_post
-         FROM invoices WHERE ${invoiceWhere}`
-      )
+    const invoices = queryAll(
+      `SELECT status, subtotal, discount_amount, total, suppress_journal, defer_on_post
+       FROM invoices WHERE ${invoiceWhere}`,
+      params
     );
     let billed = 0;
     let invoiced = 0;
