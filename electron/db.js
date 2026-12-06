@@ -105,13 +105,25 @@ function seedChartOfAccounts() {
   });
 }
 
+function columnNames(table) {
+  return rowsFrom(db.exec(`PRAGMA table_info(${table})`)).map((c) => c.name);
+}
+
+function ensureColumn(table, column, ddlType) {
+  if (!columnNames(table).includes(column)) {
+    db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddlType}`);
+  }
+}
+
 function seedEntityProfile() {
   const rows = rowsFrom(db.exec('SELECT COUNT(*) AS c FROM entity_profile'));
   if (Number(rows[0].c) > 0) return;
   db.run(
     `INSERT INTO entity_profile
-      (id, legal_name, entity_type, tax_year, has_employees, sells_taxable_items, default_sales_tax_rate, has_ein, notes, updated_at)
-     VALUES (1, '', 'smllc_disregarded', ?, 0, 0, ?, 0, '', datetime('now'))`,
+      (id, legal_name, dba_name, contact_name, phone, email, website, address_line1, address_line2,
+       city, state, postal_code, country, ein, texas_taxpayer_number, entity_type, tax_year,
+       has_employees, sells_taxable_items, default_sales_tax_rate, has_ein, setup_complete, notes, updated_at)
+     VALUES (1, '', '', '', '', '', '', '', '', '', 'TX', '', 'US', '', '', 'smllc_disregarded', ?, 0, 0, ?, 0, 0, '', datetime('now'))`,
     [currentYear(), SALES_TAX.stateRate]
   );
 }
@@ -246,16 +258,45 @@ function migrate() {
     CREATE TABLE IF NOT EXISTS entity_profile (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       legal_name TEXT NOT NULL DEFAULT '',
+      dba_name TEXT NOT NULL DEFAULT '',
+      contact_name TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      website TEXT NOT NULL DEFAULT '',
+      address_line1 TEXT NOT NULL DEFAULT '',
+      address_line2 TEXT NOT NULL DEFAULT '',
+      city TEXT NOT NULL DEFAULT '',
+      state TEXT NOT NULL DEFAULT 'TX',
+      postal_code TEXT NOT NULL DEFAULT '',
+      country TEXT NOT NULL DEFAULT 'US',
+      ein TEXT NOT NULL DEFAULT '',
+      texas_taxpayer_number TEXT NOT NULL DEFAULT '',
       entity_type TEXT NOT NULL DEFAULT 'smllc_disregarded',
       tax_year INTEGER NOT NULL,
       has_employees INTEGER NOT NULL DEFAULT 0,
       sells_taxable_items INTEGER NOT NULL DEFAULT 0,
       default_sales_tax_rate REAL NOT NULL DEFAULT 0.0625,
       has_ein INTEGER NOT NULL DEFAULT 0,
+      setup_complete INTEGER NOT NULL DEFAULT 0,
       notes TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
+
+  ensureColumn('entity_profile', 'dba_name', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'contact_name', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'phone', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'email', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'website', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'address_line1', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'address_line2', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'city', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'state', "TEXT NOT NULL DEFAULT 'TX'");
+  ensureColumn('entity_profile', 'postal_code', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'country', "TEXT NOT NULL DEFAULT 'US'");
+  ensureColumn('entity_profile', 'ein', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'texas_taxpayer_number', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('entity_profile', 'setup_complete', 'INTEGER NOT NULL DEFAULT 0');
 
   db.run(`
     CREATE TABLE IF NOT EXISTS compliance_items (
@@ -1025,17 +1066,51 @@ function deleteExpense(id) {
 function getEntityProfile() {
   assertDb();
   const row = rowsFrom(db.exec('SELECT * FROM entity_profile WHERE id = 1'))[0];
+  const ein = String(row.ein || '').trim();
   return {
     ...row,
+    dba_name: row.dba_name || '',
+    contact_name: row.contact_name || '',
+    phone: row.phone || '',
+    email: row.email || '',
+    website: row.website || '',
+    address_line1: row.address_line1 || '',
+    address_line2: row.address_line2 || '',
+    city: row.city || '',
+    state: row.state || 'TX',
+    postal_code: row.postal_code || '',
+    country: row.country || 'US',
+    ein,
+    texas_taxpayer_number: row.texas_taxpayer_number || '',
     has_employees: Number(row.has_employees) === 1,
     sells_taxable_items: Number(row.sells_taxable_items) === 1,
-    has_ein: Number(row.has_ein) === 1,
+    has_ein: Number(row.has_ein) === 1 || !!ein,
+    setup_complete: Number(row.setup_complete) === 1,
     default_sales_tax_rate: Number(row.default_sales_tax_rate),
     entity_type_meta: ENTITY_TYPES[row.entity_type] || ENTITY_TYPES.smllc_disregarded,
   };
 }
 
-function updateEntityProfile(payload = {}) {
+function companyProfileComplete(profile = getEntityProfile()) {
+  return !!(
+    String(profile.legal_name || '').trim() &&
+    String(profile.address_line1 || '').trim() &&
+    String(profile.city || '').trim() &&
+    String(profile.state || '').trim() &&
+    Number(profile.setup_complete) === 1
+  );
+}
+
+function getCompanyProfile() {
+  const profile = getEntityProfile();
+  return {
+    ...profile,
+    needs_setup: !companyProfileComplete(profile),
+    display_name: String(profile.dba_name || '').trim() || String(profile.legal_name || '').trim() || 'Ledger Local',
+  };
+}
+
+function updateCompanyProfile(payload = {}) {
   assertDb();
   const existing = getEntityProfile();
   const entity_type = String(payload.entity_type || existing.entity_type);
@@ -1047,24 +1122,68 @@ function updateEntityProfile(payload = {}) {
   if (rate < 0 || rate > SALES_TAX.combinedMax + 0.0001) {
     throw new Error(`Sales tax rate must be between 0 and ${SALES_TAX.combinedMax}`);
   }
+
+  const legal_name = String(payload.legal_name ?? existing.legal_name).trim();
+  const address_line1 = String(payload.address_line1 ?? existing.address_line1).trim();
+  const city = String(payload.city ?? existing.city).trim();
+  const state = String(payload.state ?? existing.state ?? 'TX').trim().toUpperCase();
+  const ein = String(payload.ein ?? existing.ein).trim();
+  const markComplete =
+    payload.setup_complete === false || payload.setup_complete === 0
+      ? 0
+      : legal_name && address_line1 && city && state
+        ? 1
+        : Number(existing.setup_complete) === 1
+          ? 1
+          : 0;
+
+  if (payload.require_complete && !(legal_name && address_line1 && city && state)) {
+    throw new Error('Company name, street address, city, and state are required.');
+  }
+
   db.run(
-    `UPDATE entity_profile SET legal_name=?, entity_type=?, tax_year=?, has_employees=?, sells_taxable_items=?,
-      default_sales_tax_rate=?, has_ein=?, notes=?, updated_at=datetime('now') WHERE id=1`,
+    `UPDATE entity_profile SET
+      legal_name=?, dba_name=?, contact_name=?, phone=?, email=?, website=?,
+      address_line1=?, address_line2=?, city=?, state=?, postal_code=?, country=?,
+      ein=?, texas_taxpayer_number=?, entity_type=?, tax_year=?,
+      has_employees=?, sells_taxable_items=?, default_sales_tax_rate=?, has_ein=?,
+      setup_complete=?, notes=?, updated_at=datetime('now')
+     WHERE id=1`,
     [
-      String(payload.legal_name ?? existing.legal_name).trim(),
+      legal_name,
+      String(payload.dba_name ?? existing.dba_name).trim(),
+      String(payload.contact_name ?? existing.contact_name).trim(),
+      String(payload.phone ?? existing.phone).trim(),
+      String(payload.email ?? existing.email).trim(),
+      String(payload.website ?? existing.website).trim(),
+      address_line1,
+      String(payload.address_line2 ?? existing.address_line2).trim(),
+      city,
+      state,
+      String(payload.postal_code ?? existing.postal_code).trim(),
+      String(payload.country ?? existing.country ?? 'US').trim(),
+      ein,
+      String(payload.texas_taxpayer_number ?? existing.texas_taxpayer_number).trim(),
       entity_type,
       tax_year,
       payload.has_employees ? 1 : 0,
       payload.sells_taxable_items ? 1 : 0,
       rate,
-      payload.has_ein ? 1 : 0,
+      (ein || payload.has_ein) ? 1 : 0,
+      markComplete,
       String(payload.notes ?? existing.notes).trim(),
     ]
   );
   syncComplianceCalendar(tax_year);
-  audit('entity_profile', 1, 'updated');
+  audit('entity_profile', 1, 'company_profile_updated', legal_name);
   persist();
-  return getTaxAccounting(tax_year);
+  return getCompanyProfile();
+}
+
+function updateEntityProfile(payload = {}) {
+  // Compatibility wrapper used by Compliance tab — also updates company identity fields when provided.
+  updateCompanyProfile(payload);
+  return getTaxAccounting(Number(payload.tax_year) || currentYear());
 }
 
 function booksRevenueExpenses(year) {
@@ -1409,6 +1528,9 @@ module.exports = {
   updateExpense,
   deleteExpense,
   getEntityProfile,
+  getCompanyProfile,
+  updateCompanyProfile,
+  companyProfileComplete,
   updateEntityProfile,
   getTaxAccounting,
   listComplianceItems,

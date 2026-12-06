@@ -27,10 +27,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: rgba(255, 253, 248, 0.95);
   z-index: 5;
 }
-.brand { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .brand-mark {
   width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
   background: var(--accent); color: #fff; font-weight: 700; font-size: 0.8rem;
+  flex-shrink: 0;
+}
+.brand-subtitle {
+  font-size: 0.75rem; line-height: 1.2; max-width: 220px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
 .tab {
@@ -108,6 +113,23 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: #eef6f1; color: var(--accent);
 }
 .alert-banner.warn { border-color: #e2d7b8; background: #fff8e8; color: #5a4a22; }
+
+.company-setup {
+  position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center;
+  padding: 24px; background: rgba(29, 42, 36, 0.55);
+}
+.company-setup-panel {
+  width: min(720px, 100%); max-height: min(920px, 100%); overflow: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 22px 24px;
+}
+.company-setup-panel h1 { margin: 0 0 8px; font-size: 1.45rem; }
+.company-setup-actions { display: flex; justify-content: flex-end; margin-top: 16px; }
+.company-form .field-grid { margin-top: 14px; }
+.company-section-title {
+  grid-column: 1 / -1; margin: 8px 0 0; font-size: 0.85rem; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--muted, #5f6f66);
+}
 
 .app-modal {
   position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center;

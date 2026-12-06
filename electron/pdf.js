@@ -17,9 +17,33 @@ function suggestedPdfName(invoice) {
   return `invoice-${invoice.id}-${safe}.pdf`;
 }
 
+function companyLines(company) {
+  const lines = [];
+  const display = company.display_name || company.legal_name || 'Ledger Local';
+  lines.push(display);
+  if (company.dba_name && company.legal_name && company.dba_name !== company.legal_name) {
+    lines.push(`Legal: ${company.legal_name}`);
+  }
+  const street = [company.address_line1, company.address_line2].filter(Boolean).join(', ');
+  if (street) lines.push(street);
+  const cityLine = [company.city, company.state, company.postal_code].filter(Boolean).join(', ');
+  if (cityLine) lines.push(cityLine);
+  if (company.phone) lines.push(company.phone);
+  if (company.email) lines.push(company.email);
+  if (company.website) lines.push(company.website);
+  if (company.ein) lines.push(`EIN: ${company.ein}`);
+  if (company.texas_taxpayer_number) lines.push(`TX taxpayer #: ${company.texas_taxpayer_number}`);
+  return lines;
+}
+
 function drawInvoice(doc, invoice) {
-  doc.fontSize(22).fillColor('#1f6b4a').text('Ledger Local');
-  doc.fontSize(10).fillColor('#5f6f66').text('Invoice').moveDown(1.2);
+  const company = db.getCompanyProfile();
+  const fromLines = companyLines(company);
+  doc.fontSize(18).fillColor('#1f6b4a').text(fromLines[0] || 'Ledger Local');
+  doc.fontSize(9).fillColor('#5f6f66');
+  fromLines.slice(1).forEach((line) => doc.text(line));
+  doc.moveDown(0.6);
+  doc.fontSize(10).fillColor('#5f6f66').text('Invoice').moveDown(1);
   doc.fillColor('#1d2a24').fontSize(12);
   doc.text(`Invoice #${invoice.id}`);
   doc.text(`Issue date: ${invoice.issue_date}`);

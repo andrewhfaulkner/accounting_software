@@ -56,6 +56,10 @@ contextBridge.exposeInMainWorld('api', {
     updateCompliance: (id, status) => ipcRenderer.invoke('tax:updateCompliance', id, status),
     salesSummary: (year) => ipcRenderer.invoke('tax:salesSummary', year),
   },
+  company: {
+    get: () => ipcRenderer.invoke('company:get'),
+    update: (p) => ipcRenderer.invoke('company:update', p),
+  },
   audit: { list: (limit) => ipcRenderer.invoke('audit:list', limit) },
   exportExcel: () => ipcRenderer.invoke('export:excel'),
   dbPath: () => ipcRenderer.invoke('db:path'),

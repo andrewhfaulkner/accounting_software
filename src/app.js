@@ -14,10 +14,94 @@ const state = {
   journal: [],
   compliance: [],
   tax: null,
+  company: null,
   dashboard: null,
   reports: null,
   selectedRecord: null,
 };
+
+const ENTITY_OPTIONS = [
+  ['smllc_disregarded', 'Single-member LLC (disregarded)'],
+  ['multi_partnership', 'Multi-member LLC (partnership)'],
+  ['s_corp', 'LLC taxed as S-corporation'],
+  ['c_corp', 'LLC taxed as C-corporation'],
+];
+
+function companyFormHtml(p = {}, { idPrefix = 'co' } = {}) {
+  const prefix = idPrefix;
+  return `<div class="field-grid company-form-grid">
+    <div class="company-section-title">Identity</div>
+    <label class="field">Legal business name *<input id="${prefix}-legal" value="${escapeHtml(p.legal_name || '')}" autocomplete="organization" /></label>
+    <label class="field">DBA / trade name<input id="${prefix}-dba" value="${escapeHtml(p.dba_name || '')}" /></label>
+    <label class="field">Primary contact<input id="${prefix}-contact" value="${escapeHtml(p.contact_name || '')}" autocomplete="name" /></label>
+    <label class="field">Phone<input id="${prefix}-phone" value="${escapeHtml(p.phone || '')}" autocomplete="tel" /></label>
+    <label class="field">Email<input id="${prefix}-email" type="email" value="${escapeHtml(p.email || '')}" autocomplete="email" /></label>
+    <label class="field">Website<input id="${prefix}-website" value="${escapeHtml(p.website || '')}" /></label>
+    <div class="company-section-title">Address</div>
+    <label class="field full">Street address *<input id="${prefix}-addr1" value="${escapeHtml(p.address_line1 || '')}" autocomplete="address-line1" /></label>
+    <label class="field full">Address line 2<input id="${prefix}-addr2" value="${escapeHtml(p.address_line2 || '')}" autocomplete="address-line2" /></label>
+    <label class="field">City *<input id="${prefix}-city" value="${escapeHtml(p.city || '')}" autocomplete="address-level2" /></label>
+    <label class="field">State *<input id="${prefix}-state" maxlength="2" value="${escapeHtml(p.state || 'TX')}" autocomplete="address-level1" /></label>
+    <label class="field">ZIP / postal<input id="${prefix}-postal" value="${escapeHtml(p.postal_code || '')}" autocomplete="postal-code" /></label>
+    <label class="field">Country<input id="${prefix}-country" value="${escapeHtml(p.country || 'US')}" autocomplete="country-name" /></label>
+    <div class="company-section-title">Tax & entity</div>
+    <label class="field">EIN<input id="${prefix}-ein" value="${escapeHtml(p.ein || '')}" placeholder="XX-XXXXXXX" /></label>
+    <label class="field">Texas taxpayer number<input id="${prefix}-tx" value="${escapeHtml(p.texas_taxpayer_number || '')}" /></label>
+    <label class="field full">Entity type<select id="${prefix}-type">${ENTITY_OPTIONS.map(([v, l]) => `<option value="${v}" ${p.entity_type === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label class="field">Tax year<input id="${prefix}-year" type="number" value="${p.tax_year || state.year}" /></label>
+    <label class="field">Default sales tax rate<input id="${prefix}-rate" type="number" step="0.0001" min="0" max="0.0825" value="${p.default_sales_tax_rate ?? 0.0625}" /></label>
+    <label class="field checkbox-field"><input id="${prefix}-emp" type="checkbox" ${p.has_employees ? 'checked' : ''}/> Has employees</label>
+    <label class="field checkbox-field"><input id="${prefix}-taxable" type="checkbox" ${p.sells_taxable_items ? 'checked' : ''}/> Sells taxable items/services</label>
+    <label class="field full">Notes<textarea id="${prefix}-notes" rows="2">${escapeHtml(p.notes || '')}</textarea></label>
+  </div>`;
+}
+
+function readCompanyForm(idPrefix = 'co') {
+  const prefix = idPrefix;
+  return {
+    legal_name: $(`${prefix}-legal`).value,
+    dba_name: $(`${prefix}-dba`).value,
+    contact_name: $(`${prefix}-contact`).value,
+    phone: $(`${prefix}-phone`).value,
+    email: $(`${prefix}-email`).value,
+    website: $(`${prefix}-website`).value,
+    address_line1: $(`${prefix}-addr1`).value,
+    address_line2: $(`${prefix}-addr2`).value,
+    city: $(`${prefix}-city`).value,
+    state: $(`${prefix}-state`).value,
+    postal_code: $(`${prefix}-postal`).value,
+    country: $(`${prefix}-country`).value,
+    ein: $(`${prefix}-ein`).value,
+    texas_taxpayer_number: $(`${prefix}-tx`).value,
+    entity_type: $(`${prefix}-type`).value,
+    tax_year: Number($(`${prefix}-year`).value) || state.year,
+    default_sales_tax_rate: Number($(`${prefix}-rate`).value),
+    has_employees: $(`${prefix}-emp`).checked,
+    sells_taxable_items: $(`${prefix}-taxable`).checked,
+    notes: $(`${prefix}-notes`).value,
+  };
+}
+
+function applyBrand(company) {
+  const title = $('brand-title');
+  const subtitle = $('brand-subtitle');
+  if (!title || !subtitle) return;
+  if (company && !company.needs_setup && company.display_name) {
+    title.textContent = company.display_name;
+    subtitle.textContent = company.legal_name && company.legal_name !== company.display_name
+      ? company.legal_name
+      : 'Ledger Local';
+  } else {
+    title.textContent = 'Ledger Local';
+    subtitle.textContent = 'Company profile not set';
+  }
+}
+
+async function loadCompanyProfile() {
+  state.company = await window.api.company.get();
+  applyBrand(state.company);
+  return state.company;
+}
 
 function today() {
   return new Date().toISOString().slice(0, 10);
@@ -145,6 +229,14 @@ async function exportExcelWorkbook() {
 
 function renderToolbar() {
   const root = $('list-toolbar');
+  if (state.tab === 'company') {
+    root.innerHTML = `<button type="button" class="btn ghost" id="btn-refresh-panel">Refresh</button>`;
+    $('btn-refresh-panel').addEventListener('click', async () => {
+      await loadCompanyProfile();
+      await showSelectedDetail();
+    });
+    return;
+  }
   if (state.tab === 'dashboard' || state.tab === 'reports' || state.tab === 'salestax' || state.tab === 'compliance') {
     root.innerHTML = `
       <label class="muted">Year <input id="filter-year" type="number" min="2020" max="2100" value="${state.year}" style="width:110px" /></label>
@@ -175,6 +267,10 @@ function renderList() {
   if (state.tab === 'dashboard') {
     rows = [
       `<button type="button" class="list-item active" data-id="overview"><div class="title">Overview</div><div class="meta">P&amp;L, AR, alerts</div></button>`,
+    ];
+  } else if (state.tab === 'company') {
+    rows = [
+      `<button type="button" class="list-item active" data-id="profile"><div class="title">Company profile</div><div class="meta">Name, address, tax IDs</div></button>`,
     ];
   } else if (state.tab === 'accounts') {
     rows = state.accounts.map(
@@ -241,13 +337,66 @@ function renderList() {
   });
 }
 
+async function renderCompanyProfile() {
+  const company = state.company || (await loadCompanyProfile());
+  $('detail-root').innerHTML = detailShell(
+    'Company profile',
+    `<button type="button" class="btn primary" id="company-save">Save company</button>`,
+    `<p class="muted">These details print on invoice PDFs and Excel exports. Required for first-time setup: legal name and mailing address.</p>
+     ${companyFormHtml(company, { idPrefix: 'co' })}`
+  );
+  $('company-save').addEventListener('click', async () => {
+    try {
+      state.company = await window.api.company.update({
+        ...readCompanyForm('co'),
+        require_complete: true,
+        setup_complete: true,
+      });
+      applyBrand(state.company);
+      state.year = Number(state.company.tax_year) || state.year;
+      await notify('Company profile saved.');
+      await renderCompanyProfile();
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
+}
+
+function showCompanySetup(company) {
+  $('company-setup-form').innerHTML = companyFormHtml(company, { idPrefix: 'setup' });
+  $('company-setup').classList.remove('hidden');
+  const saveBtn = $('company-setup-save');
+  const onSave = async () => {
+    try {
+      state.company = await window.api.company.update({
+        ...readCompanyForm('setup'),
+        require_complete: true,
+        setup_complete: true,
+      });
+      applyBrand(state.company);
+      state.year = Number(state.company.tax_year) || state.year;
+      $('company-setup').classList.add('hidden');
+      saveBtn.removeEventListener('click', onSave);
+      await switchTab('dashboard');
+    } catch (error) {
+      await notify(error.message);
+    }
+  };
+  saveBtn.onclick = null;
+  saveBtn.addEventListener('click', onSave);
+}
+
 async function renderDashboard() {
   const d = state.dashboard || (await window.api.dashboard());
   state.dashboard = d;
+  const company = state.company || (await loadCompanyProfile());
+  const companyBanner = company.needs_setup
+    ? `<div class="alert-banner warn">Company profile is incomplete. Open the Company tab to finish setup.</div>`
+    : `<div class="alert-banner">${escapeHtml(company.display_name)} · ${escapeHtml([company.city, company.state].filter(Boolean).join(', ') || 'Address not set')}</div>`;
   $('detail-root').innerHTML = detailShell(
     `Dashboard · ${d.year}`,
     '',
-    `
+    `${companyBanner}
     ${d.salesTax.nexusAlert ? `<div class="alert-banner warn">Texas remote-seller nexus alert: books revenue at/above $${(d.salesTax.nexusThreshold).toLocaleString()}.</div>` : ''}
     ${!d.franchiseUnder ? `<div class="alert-banner warn">Franchise no-tax-due threshold may be exceeded — review Compliance.</div>` : ''}
     <div class="stat-row">
@@ -656,10 +805,14 @@ async function renderReport(kind) {
       <div><div class="muted">Cash account change</div><strong>${money.format(cf.cashChange)}</strong></div></div>
       <p class="muted">${escapeHtml(cf.note)}</p>`;
   }
+  const company = state.company || (await loadCompanyProfile());
+  const companyLine = company.needs_setup
+    ? '<p class="muted">Company profile not set — add it under Company for invoice/report branding.</p>'
+    : `<p class="muted">${escapeHtml(company.display_name)}${company.ein ? ` · EIN ${escapeHtml(company.ein)}` : ''}${company.texas_taxpayer_number ? ` · TX # ${escapeHtml(company.texas_taxpayer_number)}` : ''}</p>`;
   $('detail-root').innerHTML = detailShell(
     { pl: 'Profit & Loss', bs: 'Balance Sheet', tb: 'Trial Balance', cf: 'Cash summary' }[kind],
     '',
-    html
+    `${companyLine}${html}`
   );
 }
 
@@ -689,24 +842,15 @@ async function renderComplianceOverview() {
   const tax = state.tax || (await window.api.tax.get(state.year));
   state.tax = tax;
   const p = tax.profile;
-  const types = Object.values(tax.profile.entity_type_meta ? { [p.entity_type]: p.entity_type_meta } : {});
-  // rebuild options from known set
-  const entityOptions = [
-    ['smllc_disregarded', 'Single-member LLC (disregarded)'],
-    ['multi_partnership', 'Multi-member LLC (partnership)'],
-    ['s_corp', 'LLC taxed as S-corporation'],
-    ['c_corp', 'LLC taxed as C-corporation'],
-  ];
   $('detail-root').innerHTML = detailShell(
     `Compliance · ${tax.books.year}`,
     `<button type="button" class="btn primary" id="tax-save">Save entity</button>`,
     `<p class="tax-disclaimer">${escapeHtml(tax.disclaimer)}</p>
+     <p class="muted">Business name, address, EIN, and Texas taxpayer # live under the <strong>Company</strong> tab. Entity tax flags below still drive the calculators and calendar.</p>
      <div class="field-grid">
-       <label class="field">Legal name<input id="t-name" value="${escapeHtml(p.legal_name || '')}" /></label>
        <label class="field">Tax year<input id="t-year" type="number" value="${tax.books.year}" /></label>
-       <label class="field full">Entity type<select id="t-type">${entityOptions.map(([v,l])=>`<option value="${v}" ${p.entity_type===v?'selected':''}>${l}</option>`).join('')}</select></label>
+       <label class="field full">Entity type<select id="t-type">${ENTITY_OPTIONS.map(([v,l])=>`<option value="${v}" ${p.entity_type===v?'selected':''}>${l}</option>`).join('')}</select></label>
        <label class="field">Default sales tax rate<input id="t-rate" type="number" step="0.0001" min="0" max="0.0825" value="${p.default_sales_tax_rate}" /></label>
-       <label class="field checkbox-field"><input id="t-ein" type="checkbox" ${p.has_ein?'checked':''}/> Has EIN</label>
        <label class="field checkbox-field"><input id="t-emp" type="checkbox" ${p.has_employees?'checked':''}/> Has employees</label>
        <label class="field checkbox-field"><input id="t-taxable" type="checkbox" ${p.sells_taxable_items?'checked':''}/> Sells taxable items/services</label>
        <label class="field full">Notes<textarea id="t-notes" rows="2">${escapeHtml(p.notes || '')}</textarea></label>
@@ -739,21 +883,19 @@ async function renderComplianceOverview() {
        .map((v) => `<div class="record-card"><strong>${escapeHtml(v.name)}</strong><div class="meta">${money.format(v.paid)} paid · ${v.tin_on_file ? 'TIN on file' : 'Need W-9'}</div></div>`)
        .join('') || '<p class="muted">No vendors over the $600 threshold yet.</p>'}`
   );
-  void types;
   $('tax-save').addEventListener('click', async () => {
     try {
       state.year = Number($('t-year').value) || state.year;
       state.tax = await window.api.tax.updateProfile({
-        legal_name: $('t-name').value,
         entity_type: $('t-type').value,
         tax_year: state.year,
         default_sales_tax_rate: Number($('t-rate').value),
-        has_ein: $('t-ein').checked,
         has_employees: $('t-emp').checked,
         sells_taxable_items: $('t-taxable').checked,
         notes: $('t-notes').value,
       });
       state.compliance = state.tax.calendar || [];
+      await loadCompanyProfile();
       renderList();
       await renderComplianceOverview();
       await notify('Entity profile saved. Compliance calendar refreshed.');
@@ -797,6 +939,7 @@ function showEmptyDetail() {
 
 async function showSelectedDetail() {
   if (state.tab === 'dashboard') return renderDashboard();
+  if (state.tab === 'company') return renderCompanyProfile();
   if (state.tab === 'salestax') return renderSalesTax();
   if (state.tab === 'reports') {
     if (!state.selectedId) state.selectedId = 'pl';
@@ -882,6 +1025,7 @@ async function switchTab(tab) {
   renderToolbar();
   await refreshList();
   if (tab === 'dashboard') state.selectedId = 'overview';
+  if (tab === 'company') state.selectedId = 'profile';
   if (tab === 'reports') state.selectedId = 'pl';
   if (tab === 'salestax') state.selectedId = 'summary';
   if (tab === 'compliance') state.selectedId = 'overview';
@@ -907,6 +1051,11 @@ async function boot() {
   wireAppModal();
   wirePdfPreview();
   wireEvents();
+  const company = await loadCompanyProfile();
+  if (company.needs_setup) {
+    showCompanySetup(company);
+    return;
+  }
   await switchTab('dashboard');
 }
 

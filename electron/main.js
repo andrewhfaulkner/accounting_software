@@ -129,6 +129,8 @@ handle('tax:get', (_e, year) => db.getTaxAccounting(year));
 handle('tax:updateProfile', (_e, p) => db.updateEntityProfile(p || {}));
 handle('tax:updateCompliance', (_e, id, status) => db.updateComplianceItem(id, status));
 handle('tax:salesSummary', (_e, year) => db.salesTaxSummary(year));
+handle('company:get', () => db.getCompanyProfile());
+handle('company:update', (_e, p) => db.updateCompanyProfile(p || {}));
 handle('audit:list', (_e, limit) => db.listAuditEvents({ limit }));
 handle('db:path', () => db.getDatabasePath());
 

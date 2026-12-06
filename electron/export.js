@@ -15,6 +15,32 @@ async function exportToExcel(filePath) {
   const tb = db.trialBalance({ year });
   const tax = db.getTaxAccounting(year);
 
+  const company = db.getCompanyProfile();
+  XLSX.utils.book_append_sheet(
+    wb,
+    sheet([
+      {
+        legal_name: company.legal_name,
+        dba_name: company.dba_name,
+        contact_name: company.contact_name,
+        phone: company.phone,
+        email: company.email,
+        website: company.website,
+        address_line1: company.address_line1,
+        address_line2: company.address_line2,
+        city: company.city,
+        state: company.state,
+        postal_code: company.postal_code,
+        country: company.country,
+        ein: company.ein,
+        texas_taxpayer_number: company.texas_taxpayer_number,
+        entity_type: company.entity_type,
+        tax_year: company.tax_year,
+        default_sales_tax_rate: company.default_sales_tax_rate,
+      },
+    ]),
+    'Company Profile'
+  );
   XLSX.utils.book_append_sheet(wb, sheet(db.listAccounts({ activeOnly: false })), 'Accounts');
   XLSX.utils.book_append_sheet(wb, sheet(db.listCustomers()), 'Customers');
   XLSX.utils.book_append_sheet(wb, sheet(db.listVendors()), 'Vendors');

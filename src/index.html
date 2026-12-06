@@ -15,10 +15,14 @@
       <header class="topbar">
         <div class="brand">
           <span class="brand-mark">LL</span>
-          <strong>Ledger Local</strong>
+          <div>
+            <strong id="brand-title">Ledger Local</strong>
+            <div id="brand-subtitle" class="brand-subtitle muted">Company profile not set</div>
+          </div>
         </div>
         <nav class="tabs" role="tablist" aria-label="Main">
           <button type="button" class="tab active" data-tab="dashboard">Dashboard</button>
+          <button type="button" class="tab" data-tab="company">Company</button>
           <button type="button" class="tab" data-tab="accounts">Accounts</button>
           <button type="button" class="tab" data-tab="customers">Customers</button>
           <button type="button" class="tab" data-tab="vendors">Vendors</button>
@@ -46,6 +50,17 @@
             <p>Choose an item on the left, or click New.</p>
           </div>
         </section>
+      </div>
+    </div>
+
+    <div id="company-setup" class="company-setup hidden" role="dialog" aria-modal="true" aria-labelledby="company-setup-heading">
+      <div class="company-setup-panel">
+        <h1 id="company-setup-heading">Set up your company</h1>
+        <p class="muted">Enter the business details that should appear on invoices and reports. You can edit these later under Company.</p>
+        <div id="company-setup-form" class="company-form"></div>
+        <div class="company-setup-actions">
+          <button type="button" class="btn primary" id="company-setup-save">Save and continue</button>
+        </div>
       </div>
     </div>
 
