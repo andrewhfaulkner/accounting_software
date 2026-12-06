@@ -1,10 +1,9 @@
-require('./bootstrap-vendor');
-
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, safeStorage } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const db = require('./db');
+const secrets = require('./secrets');
 
 // The window and installer say Versa. Books stay in the folder Electron already used
 // for this package so a rename does not open an empty database.
@@ -23,6 +22,58 @@ function loadExport() {
 
 function loadPdf() {
   return require('./pdf');
+}
+
+function remoteStatus(state) {
+  if (!state || !Number(state.remote_enabled)) return 'Local only';
+  if (state.remote_last_error) return `Remote backup failed — ${state.remote_last_error}`;
+  if (state.remote_last_success_at) return `Remote backup enabled — last success ${state.remote_last_success_at}`;
+  return 'Remote backup enabled — not run yet';
+}
+
+function backupView() {
+  const state = db.backupState();
+  let hasToken = false;
+  try {
+    hasToken = !!secrets.readSecret(app.getPath('userData'), safeStorage).token;
+  } catch (_) {}
+  return {
+    ...state,
+    remote_enabled: Number(state.remote_enabled) === 1,
+    has_token: hasToken,
+    status_label: remoteStatus(state),
+  };
+}
+
+async function uploadRemoteSnapshot() {
+  const state = db.backupState();
+  if (!Number(state.remote_enabled)) return { skipped: true };
+  db.flushPersist();
+  const plain = fs.readFileSync(db.getDatabasePath());
+  const key = secrets.readKey(app.getPath('userData'), safeStorage);
+  const encrypted = secrets.encryptSnapshot(plain, key);
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  try {
+    if (state.remote_kind === 'folder') {
+      fs.mkdirSync(state.remote_target, { recursive: true });
+      const dest = path.join(state.remote_target, `versa-${stamp}.sqlite.enc`);
+      fs.writeFileSync(dest, encrypted);
+    } else if (state.remote_kind === 'https') {
+      const secret = secrets.readSecret(app.getPath('userData'), safeStorage);
+      const headers = { 'content-type': 'application/octet-stream' };
+      if (secret.token) headers.authorization = `Bearer ${secret.token}`;
+      const response = await fetch(state.remote_target, { method: 'PUT', body: encrypted, headers });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    } else {
+      throw new Error('Choose a folder or an HTTPS address');
+    }
+    db.recordRemoteResult({ ok: true });
+    return { ok: true };
+  } catch (error) {
+    const message = error.message || 'Remote backup failed';
+    db.recordRemoteResult({ ok: false, error: message });
+    return { ok: false, error: message };
+  }
 }
 
 let mainWindow = null;
@@ -227,6 +278,7 @@ handle('crm:import', async () => {
   return { canceled: false, file: result.filePaths[0], ...db.importCustomers(rows) };
 });
 handle('tax:get', (_e, year) => db.getTaxAccounting(year));
+handle('tax:preview', (_e, p) => db.franchisePreview(p?.revenue, p?.cogs, p?.compensation));
 handle('tax:updateProfile', (_e, p) => db.updateEntityProfile(p || {}));
 handle('tax:updateCompliance', (_e, id, status) => db.updateComplianceItem(id, status));
 handle('tax:salesSummary', (_e, year) => db.salesTaxSummary(year));
@@ -259,6 +311,51 @@ handle('settings:pickNew', async () => {
   });
   restoreRendererFocus();
   if (result.canceled || !result.filePath) return { canceled: true };
+  return { canceled: false, path: result.filePath };
+});
+handle('settings:backupState', () => backupView());
+handle('settings:backupNow', async (_e, dest) => {
+  const saved = db.backupCompanyFile(dest || '');
+  const remote = await uploadRemoteSnapshot();
+  return { ...saved, remote, ...backupView() };
+});
+handle('settings:restore', (_e, filePath) => db.restoreCompanyFile(filePath));
+handle('settings:pickRestore', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Restore a Versa backup',
+    filters: [{ name: 'SQLite database', extensions: ['sqlite', 'sqlite3', 'db'] }],
+    properties: ['openFile'],
+  });
+  restoreRendererFocus();
+  if (result.canceled || !result.filePaths?.[0]) return { canceled: true };
+  return { canceled: false, path: result.filePaths[0] };
+});
+handle('settings:remoteSave', (_e, payload = {}) => {
+  const saved = db.setRemoteMeta(payload);
+  if (payload.token) {
+    const current = secrets.readSecret(app.getPath('userData'), safeStorage);
+    secrets.writeSecret(app.getPath('userData'), { ...current, token: String(payload.token) }, safeStorage);
+  }
+  return backupView() || saved;
+});
+handle('contracts:list', (_e, f) => db.listContracts(f || {}));
+handle('contracts:get', (_e, id) => db.getContract(id));
+handle('contracts:create', (_e, p) => db.createContract(p || {}));
+handle('contracts:update', (_e, id, p) => db.updateContract(id, p || {}));
+handle('contracts:status', (_e, id, status) => db.setContractStatus(id, status));
+handle('contracts:delete', (_e, id) => db.deleteContract(id));
+handle('contracts:reminders', () => db.listContractReminders());
+handle('contracts:dismiss', (_e, id) => db.dismissContractReminder(id));
+handle('contracts:pdf', async (_e, id) => {
+  const { buffer, fileName } = await db.contractSummaryPdf(id);
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: 'Save contract summary',
+    defaultPath: fileName,
+    filters: [{ name: 'PDF', extensions: ['pdf'] }],
+  });
+  restoreRendererFocus();
+  if (result.canceled || !result.filePath) return { canceled: true };
+  fs.writeFileSync(result.filePath, buffer);
   return { canceled: false, path: result.filePath };
 });
 

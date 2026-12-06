@@ -22,6 +22,12 @@ const api = {
   unlinkDatabase: settings.unlinkDatabase,
   backupLinkedDatabase: settings.backupLinkedDatabase,
   backupAllLinkedDatabases: settings.backupAllLinkedDatabases,
+  backupState: settings.backupState,
+  backupCompanyFile: settings.backupCompanyFile,
+  restoreCompanyFile: settings.restoreCompanyFile,
+  setRemoteMeta: settings.setRemoteMeta,
+  recordRemoteResult: settings.recordRemoteResult,
+  franchisePreview: (revenue, cogs, compensation) => tax.franchiseCalculator(revenue, cogs, compensation),
   listAccounts: accounts.listAccounts,
   createAccount: accounts.createAccount,
   updateAccount: accounts.updateAccount,
@@ -119,6 +125,30 @@ core.setWorkApi(
 
 core.crmApi().setDealWonHook((source) => core.workApi().ensureFromWonSource(source));
 
+core.setContractsApi(
+  require('./contracts').createContracts({
+    getDb: () => core.database(),
+    queryAll: core.queryAll,
+    assertDb: core.assertDb,
+    persist: core.persist,
+    lastId: core.lastId,
+    money: core.money,
+    today: core.today,
+    audit: core.audit,
+    getCustomer: customers.getCustomer,
+  })
+);
+
+api.listContracts = (...args) => core.contractsApi().listContracts(...args);
+api.getContract = (...args) => core.contractsApi().getContract(...args);
+api.createContract = (...args) => core.contractsApi().createContract(...args);
+api.updateContract = (...args) => core.contractsApi().updateContract(...args);
+api.setContractStatus = (...args) => core.contractsApi().setContractStatus(...args);
+api.deleteContract = (...args) => core.contractsApi().deleteContract(...args);
+api.listContractReminders = (...args) => core.contractsApi().listReminders(...args);
+api.dismissContractReminder = (...args) => core.contractsApi().dismissReminder(...args);
+api.contractSummaryPdf = (...args) => core.contractsApi().summaryPdfBuffer(...args);
+
 api.crmStages = () => core.crmApi().DEAL_STAGES;
 api.listProducts = (...args) => core.crmApi().listProducts(...args);
 api.getProduct = (...args) => core.crmApi().getProduct(...args);
@@ -175,5 +205,30 @@ api.recordPassThrough = (...args) => core.workApi().recordPassThrough(...args);
 api.draftWorkInvoice = (...args) => core.workApi().draftWorkInvoice(...args);
 api.customerWork = (...args) => core.workApi().customerWork(...args);
 api.workProfitability = (...args) => core.workApi().profitability(...args);
+
+api.listClients = (...args) => api.listCustomers(...args);
+api.getClient = (...args) => api.getCustomer(...args);
+api.createClient = (payload = {}) =>
+  api.createCustomer({
+    ...payload,
+    email: payload.email || (String(payload.contact || '').includes('@') ? payload.contact : ''),
+  });
+api.updateClient = (...args) => api.updateCustomer(...args);
+api.deleteClient = (...args) => api.deleteCustomer(...args);
+api.getClientCrm = () => ({ notes: [], followups: [] });
+api.listOpenFollowups = () => [];
+api.addClientNote = () => ({ ok: true });
+api.addClientFollowup = () => ({ ok: true });
+api.completeClientFollowup = () => ({ ok: true });
+api.getExpenseCategories = () => [];
+api.getTaxPrep = (year) => {
+  const tax = api.getTaxAccounting(year);
+  return {
+    ...tax,
+    filings: (tax.calendar || []).map((item) => ({ ...item, filing_key: item.item_key })),
+  };
+};
+api.updateTaxProfile = (...args) => api.updateEntityProfile(...args);
+api.updateTaxFilingStatus = (...args) => api.updateComplianceItem(...args);
 
 module.exports = api;

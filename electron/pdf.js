@@ -1,5 +1,3 @@
-require('./bootstrap-vendor');
-
 const crypto = require('crypto');
 const fs = require('fs');
 const PDFDocument = require('pdfkit');
@@ -443,6 +441,7 @@ function drawTotalsAndPayment(doc, model, y) {
   if (Number(model.discount_amount) > 0) row('Discount', formatMoney(-Number(model.discount_amount)));
   row('Taxable amount', formatMoney(model.taxable_subtotal));
   if (Number(model.nontaxable_subtotal) > 0) row('Non-taxable', formatMoney(model.nontaxable_subtotal));
+  if (Number(model.sales_tax_rate) > 0) row('Tax rate', formatRate(model.sales_tax_rate));
   const taxLabel = Number(model.sales_tax_amount) > 0 || model.taxable ? 'Texas sales tax' : 'Sales tax';
   row(taxLabel, Number(model.sales_tax_amount) > 0 ? formatMoney(model.sales_tax_amount) : 'Exempt');
   row('Total due', formatMoney(model.total), { bold: true, accent: true });

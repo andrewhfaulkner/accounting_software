@@ -164,7 +164,7 @@ window.installCrmUi = function installCrmUi(app) {
     const activities = deal?.activities || [];
     $('detail-root').innerHTML = detailShell(
       isNew ? 'New deal' : escapeHtml(deal.name),
-      `${isNew ? '' : '<button type="button" class="btn ghost" id="detail-invoice">Create draft invoice</button><button type="button" class="btn danger" id="detail-delete">Delete</button>'}
+      `${isNew ? '' : `<button type="button" class="btn ghost" id="detail-invoice">Create draft invoice</button>${deal.stage === 'won' ? '<button type="button" class="btn ghost" id="detail-contract">Create contract</button>' : ''}<button type="button" class="btn danger" id="detail-delete">Delete</button>`}
        <button type="button" class="btn ghost" id="back-board">Board</button>
        <button type="button" class="btn primary" id="detail-save">Save</button>`,
       `<div class="field-grid">
@@ -325,6 +325,14 @@ window.installCrmUi = function installCrmUi(app) {
           state.selectedId = deal.id;
           await refreshList({ keepSelection: true });
           await showSelectedDetail();
+        } catch (error) {
+          await notify(error.message);
+        }
+      });
+      $('detail-contract')?.addEventListener('click', async () => {
+        try {
+          if (!window.contractsUi) return;
+          await window.contractsUi.createFromDeal(deal);
         } catch (error) {
           await notify(error.message);
         }

@@ -1,4 +1,7 @@
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const $ = window.versaUi.$;
+const escapeHtml = window.versaUi.escapeHtml;
+const today = window.versaUi.today;
 
 const state = {
   tab: 'dashboard',
@@ -22,7 +25,8 @@ const state = {
   deals: [],
   stages: [],
   pendingStage: '',
-  subs: { dashboard: 'dashboard', company: 'company', tax: 'reports', work: 'work' },
+  subs: { sales: 'customers', books: 'invoices', company: 'company', tax: 'reports', work: 'work' },
+  quotes: [],
   workCustomerId: null,
 };
 
@@ -40,66 +44,16 @@ const ENTITY_OPTIONS = [
   ['c_corp', 'LLC taxed as C-corporation'],
 ];
 
-function companyFormHtml(p = {}, { idPrefix = 'co' } = {}) {
-  const prefix = idPrefix;
-  return `<div class="field-grid company-form-grid">
-    <div class="company-section-title">Identity</div>
-    <label class="field">Legal business name *<input id="${prefix}-legal" value="${escapeHtml(p.legal_name || '')}" autocomplete="organization" /></label>
-    <label class="field">DBA / trade name<input id="${prefix}-dba" value="${escapeHtml(p.dba_name || '')}" /></label>
-    <label class="field">Primary contact<input id="${prefix}-contact" value="${escapeHtml(p.contact_name || '')}" autocomplete="name" /></label>
-    <label class="field">Phone<input id="${prefix}-phone" value="${escapeHtml(p.phone || '')}" autocomplete="tel" /></label>
-    <label class="field">Email<input id="${prefix}-email" type="email" value="${escapeHtml(p.email || '')}" autocomplete="email" /></label>
-    <label class="field">Website<input id="${prefix}-website" value="${escapeHtml(p.website || '')}" /></label>
-    <div class="company-section-title">Address</div>
-    <label class="field full">Street address *<input id="${prefix}-addr1" value="${escapeHtml(p.address_line1 || '')}" autocomplete="address-line1" /></label>
-    <label class="field full">Address line 2<input id="${prefix}-addr2" value="${escapeHtml(p.address_line2 || '')}" autocomplete="address-line2" /></label>
-    <label class="field">City *<input id="${prefix}-city" value="${escapeHtml(p.city || '')}" autocomplete="address-level2" /></label>
-    <label class="field">State *<input id="${prefix}-state" maxlength="2" value="${escapeHtml(p.state || 'TX')}" autocomplete="address-level1" /></label>
-    <label class="field">ZIP / postal<input id="${prefix}-postal" value="${escapeHtml(p.postal_code || '')}" autocomplete="postal-code" /></label>
-    <label class="field">Country<input id="${prefix}-country" value="${escapeHtml(p.country || 'US')}" autocomplete="country-name" /></label>
-    <div class="company-section-title">Tax & entity</div>
-    <label class="field">EIN<input id="${prefix}-ein" value="${escapeHtml(p.ein || '')}" placeholder="XX-XXXXXXX" /></label>
-    <label class="field">Texas taxpayer number<input id="${prefix}-tx" value="${escapeHtml(p.texas_taxpayer_number || '')}" /></label>
-    <label class="field full">Entity type<select id="${prefix}-type">${ENTITY_OPTIONS.map(([v, l]) => `<option value="${v}" ${p.entity_type === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    <label class="field">Tax year<input id="${prefix}-year" type="number" value="${p.tax_year || state.year}" /></label>
-    <label class="field">Default sales tax rate<input id="${prefix}-rate" type="number" step="0.0001" min="0" max="0.0825" value="${p.default_sales_tax_rate ?? 0.0625}" /></label>
-    <label class="field checkbox-field"><input id="${prefix}-emp" type="checkbox" ${p.has_employees ? 'checked' : ''}/> Has employees</label>
-    <label class="field checkbox-field"><input id="${prefix}-taxable" type="checkbox" ${p.sells_taxable_items ? 'checked' : ''}/> Sells taxable items/services</label>
-    <div class="company-section-title">Invoicing defaults</div>
-    <label class="field">Payment terms<input id="${prefix}-terms" value="${escapeHtml(p.payment_terms || 'Net 30')}" placeholder="Net 30" /></label>
-    <label class="field full">Payment instructions<textarea id="${prefix}-payinstr" rows="2">${escapeHtml(p.payment_instructions || '')}</textarea></label>
-    <label class="field full">Thank-you message<input id="${prefix}-thanks" value="${escapeHtml(p.thank_you_message || 'Thank you for your business.')}" /></label>
-    <label class="field full">Notes<textarea id="${prefix}-notes" rows="2">${escapeHtml(p.notes || '')}</textarea></label>
-  </div>`;
+function companyFormHtml(p = {}, options = {}) {
+  return window.versaForms.companyFormHtml(p, options, {
+    escapeHtml,
+    entityOptions: ENTITY_OPTIONS,
+    year: state.year,
+  });
 }
 
 function readCompanyForm(idPrefix = 'co') {
-  const prefix = idPrefix;
-  return {
-    legal_name: $(`${prefix}-legal`).value,
-    dba_name: $(`${prefix}-dba`).value,
-    contact_name: $(`${prefix}-contact`).value,
-    phone: $(`${prefix}-phone`).value,
-    email: $(`${prefix}-email`).value,
-    website: $(`${prefix}-website`).value,
-    address_line1: $(`${prefix}-addr1`).value,
-    address_line2: $(`${prefix}-addr2`).value,
-    city: $(`${prefix}-city`).value,
-    state: $(`${prefix}-state`).value,
-    postal_code: $(`${prefix}-postal`).value,
-    country: $(`${prefix}-country`).value,
-    ein: $(`${prefix}-ein`).value,
-    texas_taxpayer_number: $(`${prefix}-tx`).value,
-    entity_type: $(`${prefix}-type`).value,
-    tax_year: Number($(`${prefix}-year`).value) || state.year,
-    default_sales_tax_rate: Number($(`${prefix}-rate`).value),
-    has_employees: $(`${prefix}-emp`).checked,
-    sells_taxable_items: $(`${prefix}-taxable`).checked,
-    payment_terms: $(`${prefix}-terms`).value,
-    payment_instructions: $(`${prefix}-payinstr`).value,
-    thank_you_message: $(`${prefix}-thanks`).value,
-    notes: $(`${prefix}-notes`).value,
-  };
+  return window.versaForms.readCompanyForm(idPrefix, { $, year: state.year });
 }
 
 function logoDataUrl(company) {
@@ -199,20 +153,6 @@ async function loadCompanyProfile() {
   state.company = await window.api.company.get();
   applyBrand(state.company);
   return state.company;
-}
-
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
-function $(id) {
-  return document.getElementById(id);
-}
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
 }
 
 let modalResolver = null;
@@ -514,6 +454,12 @@ function renderList() {
       (a) => `<button type="button" class="list-item ${String(state.selectedId) === String(a.id) ? 'active' : ''}" data-id="${a.id}">
         <div class="title">${escapeHtml(a.code)} · ${escapeHtml(a.name)}</div>
         <div class="meta">${escapeHtml(a.account_type)} · ${escapeHtml(a.tax_mapping || 'unmapped')}</div></button>`
+    );
+  } else if (state.tab === 'quotes') {
+    rows = (state.quotes || []).map(
+      (quote) => `<button type="button" class="list-item ${String(state.selectedId) === String(quote.id) ? 'active' : ''}" data-id="${quote.id}">
+        <div class="title">${escapeHtml(quote.quote_number || `Quote #${quote.id}`)} · ${money.format(quote.total || 0)}</div>
+        <div class="meta"><span class="pill ${escapeHtml(quote.status || 'draft')}">${escapeHtml(quote.status || 'draft')}</span></div></button>`
     );
   } else if (state.tab === 'customers') {
     rows = state.customers.map(
@@ -1110,6 +1056,7 @@ function renderCustomerDetail(row) {
       <button type="button" class="subtab active" data-customer-pane="basic">Basic information</button>
       <button type="button" class="subtab" data-customer-pane="notes">Notes & interactions</button>
       <button type="button" class="subtab" data-customer-pane="work">Client work</button>
+      <button type="button" class="subtab" data-customer-pane="contracts">Contracts</button>
     </div>
     <div id="customer-pane-basic">
     <div class="field-grid">
@@ -1120,15 +1067,7 @@ function renderCustomerDetail(row) {
       <label class="field">Phone<input id="d-phone" value="${escapeHtml(row?.phone || '')}" /></label>
       <label class="field">Email<input id="d-email" value="${escapeHtml(row?.email || '')}" /></label>
       <label class="field">Billing email<input id="d-bill-email" value="${escapeHtml(row?.billing_email || '')}" /></label>
-      <label class="field">Website<input id="d-website" value="${escapeHtml(row?.website || '')}" /></label>
-      <label class="field">Industry<input id="d-industry" value="${escapeHtml(row?.industry || '')}" /></label>
-      <label class="field">Source<input id="d-source" value="${escapeHtml(row?.source || '')}" /></label>
-      <label class="field">Owner<input id="d-owner" value="${escapeHtml(row?.owner || '')}" /></label>
-      <label class="field">External CRM id<input id="d-external" value="${escapeHtml(row?.external_crm_id || '')}" /></label>
-      <label class="field">Tags<input id="d-tags" value="${escapeHtml(row?.tags || '')}" placeholder="vip, texas" /></label>
       <label class="field">Payment terms<input id="d-terms" value="${escapeHtml(row?.payment_terms || '')}" placeholder="Net 30" /></label>
-      <label class="field">Credit limit<input id="d-credit" type="number" step="0.01" value="${row?.credit_limit || 0}" /></label>
-      <label class="field">Tax ID<input id="d-taxid" value="${escapeHtml(row?.tax_id || '')}" /></label>
       <label class="field checkbox-field"><input id="d-exempt" type="checkbox" ${row?.tax_exempt ? 'checked' : ''}/> Tax exempt</label>
       <div class="company-section-title">Billing address</div>
       <label class="field full">Street<input id="d-bill1" value="${escapeHtml(row?.billing_address_line1 || row?.address || '')}" /></label>
@@ -1136,20 +1075,33 @@ function renderCustomerDetail(row) {
       <label class="field">City<input id="d-bill-city" value="${escapeHtml(row?.billing_city || '')}" /></label>
       <label class="field">State<input id="d-bill-state" maxlength="2" value="${escapeHtml(row?.billing_state || '')}" /></label>
       <label class="field">ZIP<input id="d-bill-zip" value="${escapeHtml(row?.billing_postal_code || '')}" /></label>
-      <div class="company-section-title">Shipping address</div>
-      <label class="field full">Street<input id="d-ship1" value="${escapeHtml(row?.shipping_address_line1 || '')}" /></label>
-      <label class="field full">Line 2<input id="d-ship2" value="${escapeHtml(row?.shipping_address_line2 || '')}" /></label>
-      <label class="field">City<input id="d-ship-city" value="${escapeHtml(row?.shipping_city || '')}" /></label>
-      <label class="field">State<input id="d-ship-state" maxlength="2" value="${escapeHtml(row?.shipping_state || '')}" /></label>
-      <label class="field">ZIP<input id="d-ship-zip" value="${escapeHtml(row?.shipping_postal_code || '')}" /></label>
     </div>
+    <details class="more-details">
+      <summary>More details</summary>
+      <div class="field-grid">
+        <label class="field">Website<input id="d-website" value="${escapeHtml(row?.website || '')}" /></label>
+        <label class="field">Industry<input id="d-industry" value="${escapeHtml(row?.industry || '')}" /></label>
+        <label class="field">Source<input id="d-source" value="${escapeHtml(row?.source || '')}" /></label>
+        <label class="field">Owner<input id="d-owner" value="${escapeHtml(row?.owner || '')}" /></label>
+        <label class="field">External CRM id<input id="d-external" value="${escapeHtml(row?.external_crm_id || '')}" /></label>
+        <label class="field">Tags<input id="d-tags" value="${escapeHtml(row?.tags || '')}" placeholder="vip, texas" /></label>
+        <label class="field">Credit limit<input id="d-credit" type="number" step="0.01" value="${row?.credit_limit || 0}" /></label>
+        <label class="field">Tax ID<input id="d-taxid" value="${escapeHtml(row?.tax_id || '')}" /></label>
+        <div class="company-section-title">Shipping address</div>
+        <label class="field full">Street<input id="d-ship1" value="${escapeHtml(row?.shipping_address_line1 || '')}" /></label>
+        <label class="field full">Line 2<input id="d-ship2" value="${escapeHtml(row?.shipping_address_line2 || '')}" /></label>
+        <label class="field">City<input id="d-ship-city" value="${escapeHtml(row?.shipping_city || '')}" /></label>
+        <label class="field">State<input id="d-ship-state" maxlength="2" value="${escapeHtml(row?.shipping_state || '')}" /></label>
+        <label class="field">ZIP<input id="d-ship-zip" value="${escapeHtml(row?.shipping_postal_code || '')}" /></label>
+      </div>
+      <h3 class="section-title">Accounts</h3>
+      <div id="d-accounts" class="repeat-list"></div>
+      <button type="button" class="btn ghost" id="add-account">Add account</button>
+    </details>
     <div id="crm-customer-extra"></div>
     <h3 class="section-title">Contacts</h3>
     <div id="d-contacts" class="repeat-list"></div>
     <button type="button" class="btn ghost" id="add-contact">Add contact</button>
-    <h3 class="section-title">Accounts</h3>
-    <div id="d-accounts" class="repeat-list"></div>
-    <button type="button" class="btn ghost" id="add-account">Add account</button>
     </div>
     <div id="customer-pane-notes" class="hidden">
       <label class="field full">Profile notes<textarea id="d-notes" rows="3">${escapeHtml(row?.notes || '')}</textarea></label>
@@ -1164,6 +1116,7 @@ function renderCustomerDetail(row) {
       <button type="button" class="btn ghost" id="c-act-save">Add New Note</button>
     </div>
     <div id="customer-pane-work" class="hidden"></div>
+    <div id="customer-pane-contracts" class="hidden"></div>
     <div id="customer-work" class="customer-work">
       <h3 class="section-title">Work log</h3>
       <div id="work-log-list" class="activity-list"></div>
@@ -1300,8 +1253,10 @@ function renderCustomerDetail(row) {
     $('customer-pane-basic').classList.toggle('hidden', name !== 'basic');
     $('customer-pane-notes').classList.toggle('hidden', name !== 'notes');
     $('customer-pane-work').classList.toggle('hidden', name !== 'work');
+    $('customer-pane-contracts').classList.toggle('hidden', name !== 'contracts');
     if (name === 'notes') $('c-act-subject')?.focus();
     if (name === 'work' && window.clientWorkUi) window.clientWorkUi.mountCustomer(row);
+    if (name === 'contracts' && window.contractsUi) window.contractsUi.mount(row);
   }
   document.querySelectorAll('[data-customer-pane]').forEach((button) => {
     button.addEventListener('click', () => showCustomerPane(button.dataset.customerPane));
@@ -1349,6 +1304,10 @@ function renderCustomerDetail(row) {
   $('c-act-save').addEventListener('click', async () => {
     if (isNew) {
       await notify('Save the customer before recording an interaction.');
+      return;
+    }
+    if (!$('c-act-subject').value.trim() && !$('c-act-body').value.trim()) {
+      await notify('Enter a note');
       return;
     }
     try {
@@ -2089,6 +2048,32 @@ async function renderSalesTax() {
   );
 }
 
+function franchiseResultHtml(franchise) {
+  if (!franchise) return '';
+  const longForm = franchise.longForm || {};
+  return `<p><strong>${escapeHtml(franchise.status || '')}</strong></p>
+    <p class="muted">${escapeHtml(franchise.notes || '')}</p>
+    <div class="stat-row">
+      <div><div class="muted">70% of revenue</div><strong>${money.format(longForm.seventyPercent || 0)}</strong></div>
+      <div><div class="muted">Revenue minus COGS</div><strong>${money.format(longForm.revenueMinusCogs || 0)}</strong></div>
+      <div><div class="muted">Revenue minus compensation</div><strong>${money.format(longForm.revenueMinusCompensation || 0)}</strong></div>
+    </div>
+    <div class="stat-row">
+      <div><div class="muted">Taxable margin</div><strong>${money.format(longForm.taxableMargin || 0)}</strong></div>
+      <div><div class="muted">Standard method</div><strong>${money.format(longForm.taxAtStandard || 0)}</strong></div>
+      <div><div class="muted">Retail / wholesale</div><strong>${money.format(longForm.taxAtRetail || 0)}</strong></div>
+      <div><div class="muted">EZ method</div><strong>${franchise.ez && franchise.ez.tax == null ? 'n/a' : money.format(franchise.ez?.tax || 0)}</strong></div>
+      <div><div class="muted">No-tax-due threshold</div><strong>${franchise.underThreshold ? 'Under' : 'At or above'}</strong></div>
+    </div>`;
+}
+
+function estimatedReminderHtml(tax) {
+  const upcoming = (tax.calendar || []).filter((item) => String(item.item_key || '').startsWith('est_') && item.status !== 'done');
+  if (!upcoming.length) return '<p class="muted">Estimated-tax reminders appear for disregarded and partnership LLCs.</p>';
+  const next = upcoming[0];
+  return `<p class="muted">Next estimated-tax reminder: ${escapeHtml(next.title)} due ${escapeHtml(next.due_date)}. ${escapeHtml(next.notes || '')}</p>`;
+}
+
 async function renderComplianceOverview() {
   const tax = state.tax || (await window.api.tax.get(state.year));
   state.tax = tax;
@@ -2114,26 +2099,40 @@ async function renderComplianceOverview() {
        <div><div class="muted">Net</div><strong>${money.format(tax.books.netProfit)}</strong></div>
      </div>
      <h3 class="section-title">Texas franchise calculator</h3>
-     <p><strong>${escapeHtml(tax.franchise.status)}</strong></p>
-     <p class="muted">${escapeHtml(tax.franchise.notes)}</p>
-     ${!tax.franchise.underThreshold ? `<div class="stat-row">
-       <div><div class="muted">Long-form margin</div><strong>${money.format(tax.franchise.longForm.taxableMargin)}</strong></div>
-       <div><div class="muted">Tax @ 0.75%</div><strong>${money.format(tax.franchise.longForm.taxAtStandard)}</strong></div>
-       <div><div class="muted">EZ @ 0.331%</div><strong>${tax.franchise.ez.tax == null ? 'n/a' : money.format(tax.franchise.ez.tax)}</strong></div>
-     </div>` : ''}
-     <h3 class="section-title">Estimated / SE / QBI</h3>
+     <p class="muted">Records tied to this DB stay in the company file on this computer. These figures are a helper, not a filed return.</p>
+     <div class="field-grid">
+       <label class="field">Revenue<input id="fr-rev" type="number" step="0.01" value="${tax.books.revenue}" /></label>
+       <label class="field">COGS<input id="fr-cogs" type="number" step="0.01" value="${tax.books.cogs}" /></label>
+       <label class="field">Compensation<input id="fr-comp" type="number" step="0.01" value="0" /></label>
+     </div>
+     <button type="button" class="btn ghost" id="fr-calc">Recalculate</button>
+     <div id="franchise-result">${franchiseResultHtml(tax.franchise)}</div>
+     <h3 class="section-title">Self-employment, estimated tax, and QBI</h3>
      ${tax.selfEmployment.applicable
        ? `<div class="stat-row"><div><div class="muted">SE estimate</div><strong>${money.format(tax.selfEmployment.total)}</strong></div>
           <div><div class="muted">½ deductible</div><strong>${money.format(tax.selfEmployment.halfDeduction)}</strong></div>
           <div><div class="muted">QBI upper bound</div><strong>${money.format(tax.qbi.maxIllustration || 0)}</strong></div></div>
-          <p class="muted">${escapeHtml(tax.selfEmployment.notes)}</p>`
-       : `<p class="muted">${escapeHtml(tax.selfEmployment.notes)}</p>`}
+          <p class="muted">${escapeHtml(tax.selfEmployment.notes)}</p>
+          ${estimatedReminderHtml(tax)}`
+       : `<p class="muted">${escapeHtml(tax.selfEmployment.notes)}</p>${estimatedReminderHtml(tax)}`}
      <h3 class="section-title">1099 watch (≥ $600)</h3>
      ${(tax.form1099 || [])
        .filter((v) => v.over1099Threshold)
        .map((v) => `<div class="record-card"><strong>${escapeHtml(v.name)}</strong><div class="meta">${money.format(v.paid)} paid · ${v.tin_on_file ? 'TIN on file' : 'Need W-9'}</div></div>`)
        .join('') || '<p class="muted">No vendors over the $600 threshold yet.</p>'}`
   );
+  $('fr-calc').addEventListener('click', async () => {
+    try {
+      const preview = await window.api.tax.preview({
+        revenue: Number($('fr-rev').value || 0),
+        cogs: Number($('fr-cogs').value || 0),
+        compensation: Number($('fr-comp').value || 0),
+      });
+      $('franchise-result').innerHTML = franchiseResultHtml(preview);
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
   $('tax-save').addEventListener('click', async () => {
     try {
       state.year = Number($('t-year').value) || state.year;
@@ -2198,6 +2197,7 @@ function formatBackupTime(value) {
 async function renderSettings() {
   const links = await window.api.settings.list();
   const booksPath = await window.api.dbPath();
+  const backup = await window.api.settings.backupState();
   const rows = links.length
     ? links
         .map(
@@ -2220,9 +2220,28 @@ async function renderSettings() {
     'Settings',
     `<button type="button" class="btn ghost" id="settings-link">Link database</button>
      <button type="button" class="btn ghost" id="settings-new">New backup file</button>
-     <button type="button" class="btn primary" id="settings-backup-all">Back up books</button>`,
-    `<p class="muted">Local books stay in the SQLite file on this computer. A linked database is another SQLite file, saved with its database URL, port, and connector. Back up copies the current books into that file.</p>
-     <div class="record-card"><div class="muted">Local books</div><strong class="settings-path">${escapeHtml(booksPath)}</strong></div>
+     <button type="button" class="btn ghost" id="settings-backup-all">Back up linked</button>
+     <button type="button" class="btn primary" id="settings-backup-now">Backup Now</button>`,
+    `<p class="muted">Local books stay in the SQLite file on this computer. Backup Now writes a timestamped copy after saving every pending change. Close other copies of Versa before you restore.</p>
+     <div class="record-card">
+       <div class="muted">Local books</div><strong class="settings-path">${escapeHtml(booksPath)}</strong>
+       <div class="meta">Last backup ${escapeHtml(backup.last_local_backup_at || 'never')}${backup.last_local_backup_path ? ` · ${escapeHtml(backup.last_local_backup_path)}` : ''}</div>
+       <div class="meta">${escapeHtml(backup.status_label || 'Local only')}</div>
+     </div>
+     <div class="detail-actions">
+       <button type="button" class="btn ghost" id="settings-restore">Restore from backup</button>
+     </div>
+     <details class="more-details">
+       <summary>Remote backup</summary>
+       <p class="muted">Optional. A failed remote copy never blocks Backup Now. The access token stays in the OS keychain, not in the books file.</p>
+       <div class="field-grid">
+         <label class="field checkbox-field"><input id="remote-on" type="checkbox" ${backup.remote_enabled ? 'checked' : ''}/> Enable remote backup</label>
+         <label class="field">Kind<select id="remote-kind"><option value="folder" ${backup.remote_kind === 'folder' ? 'selected' : ''}>Folder or network share</option><option value="https" ${backup.remote_kind === 'https' ? 'selected' : ''}>HTTPS address</option></select></label>
+         <label class="field full">Destination<input id="remote-target" value="${escapeHtml(backup.remote_target || '')}" placeholder="Folder path or https://..." /></label>
+         <label class="field full">Access token<input id="remote-token" type="password" placeholder="${backup.has_token ? 'Saved — leave blank to keep' : 'Optional bearer token'}" /></label>
+       </div>
+       <button type="button" class="btn ghost" id="remote-save">Save remote backup</button>
+     </details>
      ${pendingDatabaseLink ? linkDatabaseForm(pendingDatabaseLink) : ''}
      <h3 class="section-title">Linked databases</h3>
      <div class="line-items" id="settings-links">${rows}</div>`
@@ -2303,6 +2322,46 @@ async function renderSettings() {
       }
     });
   }
+  $('settings-backup-now').addEventListener('click', async () => {
+    try {
+      const result = await window.api.settings.backupNow();
+      if (result.canceled) return;
+      const remoteNote = result.remote && result.remote.ok === false ? `\nRemote backup failed — ${result.remote.error}` : '';
+      await notify(`Backup saved to:\n${result.path}${remoteNote}`);
+      await renderSettings();
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
+  $('settings-restore').addEventListener('click', async () => {
+    const ok = await askConfirm(
+      'Restore replaces the open books with the file you choose. Versa saves a safety copy beside the current file first. Close every other copy of Versa before continuing.'
+    );
+    if (!ok) return;
+    try {
+      const chosen = await window.api.settings.pickRestore();
+      if (!chosen || chosen.canceled || !chosen.path) return;
+      const restored = await window.api.settings.restore(chosen.path);
+      await notify(`Books restored. Safety copy:\n${restored.safety}`);
+      window.location.reload();
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
+  $('remote-save').addEventListener('click', async () => {
+    try {
+      await window.api.settings.remoteSave({
+        enabled: $('remote-on').checked,
+        kind: $('remote-kind').value,
+        target: $('remote-target').value.trim(),
+        token: $('remote-token').value,
+      });
+      await notify($('remote-on').checked ? 'Remote backup saved.' : 'Remote backup turned off. Local backup is unchanged.');
+      await renderSettings();
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
   $('settings-backup-all').addEventListener('click', async () => {
     stashLinkDraft();
     if (!links.length) {
@@ -2402,7 +2461,46 @@ async function showSelectedDetail() {
     const row = await window.api.journal.get(state.selectedId);
     return row ? renderJournalDetail(row) : showEmptyDetail();
   }
+  if (state.tab === 'quotes') {
+    const row = await window.api.crm.quotes.get(state.selectedId);
+    return row ? renderQuoteDetail(row) : showEmptyDetail();
+  }
   showEmptyDetail();
+}
+
+async function renderQuoteDetail(quote) {
+  $('detail-root').innerHTML = detailShell(
+    escapeHtml(quote.quote_number || `Quote #${quote.id}`),
+    `<button type="button" class="btn ghost" id="quote-accept">Accept</button>
+     <button type="button" class="btn ghost" id="quote-decline">Decline</button>`,
+    `<p class="muted"><span class="pill ${escapeHtml(quote.status)}">${escapeHtml(quote.status)}</span> · ${money.format(quote.total || 0)}</p>
+     <div class="line-items">${(quote.items || [])
+       .map(
+         (item) =>
+           `<div class="record-card"><strong>${escapeHtml(item.description)}</strong><div class="meta">${item.quantity} × ${money.format(item.unit_price || 0)}</div></div>`
+       )
+       .join('') || '<p class="muted">No lines on this quote.</p>'}</div>
+     <p class="muted">Quotes are written on a deal. Accepting one still creates the draft invoice.</p>`
+  );
+  $('quote-accept').addEventListener('click', async () => {
+    try {
+      const saved = await window.api.crm.quotes.accept(quote.id);
+      await notify(saved.invoice_id ? `Quote accepted. Draft invoice #${saved.invoice_id} is ready.` : 'Quote accepted.');
+      await refreshList({ keepSelection: true });
+      await showSelectedDetail();
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
+  $('quote-decline').addEventListener('click', async () => {
+    try {
+      await window.api.crm.quotes.decline(quote.id);
+      await refreshList({ keepSelection: true });
+      await showSelectedDetail();
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
 }
 
 async function refreshList({ keepSelection = false } = {}) {
@@ -2420,6 +2518,7 @@ async function refreshList({ keepSelection = false } = {}) {
     state.stages = await window.api.crm.stages();
     state.products = await window.api.crm.products.list(state.tab === 'products' ? { search: state.search } : {});
     state.deals = await window.api.crm.deals.list(state.tab === 'pipeline' || state.tab === 'kanban' ? { search: state.search } : {});
+    state.quotes = await window.api.crm.quotes.list({});
   }
   if (window.api.clientWork) {
     state.engagements = await window.api.clientWork.engagements.list({
@@ -2443,14 +2542,22 @@ async function refreshList({ keepSelection = false } = {}) {
 }
 
 const SECTION_SUBS = {
-  dashboard: [
-    ['kanban', 'Kanban'],
-    ['dashboard', 'Income & revenue'],
+  sales: [
+    ['customers', 'Customers'],
+    ['pipeline', 'Pipeline'],
+    ['quotes', 'Quotes'],
+  ],
+  books: [
+    ['invoices', 'Invoices'],
+    ['expenses', 'Expenses'],
+    ['vendors', 'Vendors'],
+    ['ledger', 'Ledger'],
   ],
   company: [
     ['company', 'Profile'],
     ['accounts', 'Accounts'],
     ['products', 'Products'],
+    ['settings', 'Settings'],
   ],
   tax: [
     ['reports', 'Reports'],
@@ -2464,10 +2571,13 @@ const SECTION_SUBS = {
     ['work-profit', 'Profit'],
   ],
 };
+const SECTION_LABELS = { sales: 'Sales', books: 'Books', tax: 'Tax', company: 'Company', work: 'Work' };
 
 function activeSection() {
-  if (state.tab === 'kanban' || state.tab === 'dashboard') return 'dashboard';
-  if (state.tab === 'company' || state.tab === 'accounts' || state.tab === 'products') return 'company';
+  if (state.tab === 'dashboard') return 'dashboard';
+  if (state.tab === 'kanban' || state.tab === 'customers' || state.tab === 'pipeline' || state.tab === 'quotes') return 'sales';
+  if (state.tab === 'invoices' || state.tab === 'expenses' || state.tab === 'vendors' || state.tab === 'ledger') return 'books';
+  if (state.tab === 'company' || state.tab === 'accounts' || state.tab === 'products' || state.tab === 'settings') return 'company';
   if (state.tab === 'reports' || state.tab === 'salestax' || state.tab === 'compliance') return 'tax';
   if (state.tab === 'work' || state.tab === 'work-time' || state.tab === 'work-team' || state.tab === 'work-profit') return 'work';
   return state.tab;
@@ -2486,9 +2596,11 @@ function renderSubnav() {
   if (!items) {
     nav.classList.add('hidden');
     nav.innerHTML = '';
+    nav.dataset.section = '';
     return;
   }
   nav.classList.remove('hidden');
+  nav.dataset.section = SECTION_LABELS[activeSection()] || '';
   nav.innerHTML = items
     .map(
       ([id, label]) =>
@@ -2501,11 +2613,19 @@ function renderSubnav() {
 }
 
 async function switchSection(section) {
-  const fallback = { dashboard: 'dashboard', company: 'company', tax: 'reports', work: 'work' }[section];
+  const fallback = {
+    dashboard: 'dashboard',
+    sales: 'customers',
+    books: 'invoices',
+    company: 'company',
+    tax: 'reports',
+    work: 'work',
+  }[section];
   await switchTab(state.subs[section] || fallback);
 }
 
 async function switchTab(tab) {
+  if (tab === 'kanban') tab = 'pipeline';
   if (!(await confirmLeaveNewCustomer())) return;
   state.tab = tab;
   state.creating = false;
@@ -2540,7 +2660,7 @@ function wireEvents() {
   document.querySelectorAll('.tab').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.tab;
-      if (id === 'dashboard' || id === 'company' || id === 'tax' || id === 'work') return switchSection(id);
+      if (['dashboard', 'sales', 'work', 'books', 'tax', 'company'].includes(id)) return switchSection(id);
       return switchTab(id);
     });
   });
@@ -2589,6 +2709,18 @@ async function boot() {
       switchTab,
       confirmLeaveNewCustomer,
       uiHooks,
+    });
+  }
+  if (window.installContractsUi) {
+    window.installContractsUi({
+      state,
+      $,
+      escapeHtml,
+      money,
+      notify,
+      askConfirm,
+      refreshList,
+      focusTab,
     });
   }
   if (window.installClientWorkUi) {

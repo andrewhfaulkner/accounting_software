@@ -43,7 +43,8 @@
     ],
     "asar": true,
     "asarUnpack": [
-      "**/node_modules/sql.js/dist/*"
+      "**/node_modules/sql.js/dist/*",
+      "**/node_modules/call-bind-apply-helpers/**/*"
     ],
     "npmRebuild": false,
     "win": {

@@ -402,6 +402,7 @@ function migrate() {
   seedChartOfAccounts();
   seedEntityProfile();
   if (core.workApi()) core.workApi().migrateSchema();
+  if (core.contractsApi()) core.contractsApi().migrateSchema();
   [
     'CREATE INDEX IF NOT EXISTS idx_customers_normalized_name ON customers(normalized_name)',
     'CREATE INDEX IF NOT EXISTS idx_customers_deleted_at ON customers(deleted_at)',

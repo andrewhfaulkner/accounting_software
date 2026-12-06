@@ -610,7 +610,9 @@ window.installClientWorkUi = function installClientWorkUi(app) {
                 <strong>${escapeHtml(engagement.name)}</strong>
                 <div class="meta">${escapeHtml(TYPE_LABELS[engagement.engagement_type] || '')} · ${escapeHtml(engagement.status)} · ${engagement.consumed_percent || 0}% used · deferred ${money.format(engagement.deferred_balance || 0)}</div>
                 ${burnHtml(engagement)}
+                <div class="meta">Retainer hours ${engagement.period_hours || 0} used of ${engagement.included_hours || 0} included · unbilled ${money.format(engagement.unbilled_amount || 0)}</div>
                 <button type="button" class="btn ghost" data-open-engagement="${engagement.id}">Open</button>
+                ${Number(engagement.unbilled_amount) > 0 ? `<button type="button" class="btn ghost" data-draft-unbilled="${engagement.id}">Create draft invoice from unbilled time</button>` : ''}
               </div>`
             )
             .join('')
@@ -634,7 +636,8 @@ window.installClientWorkUi = function installClientWorkUi(app) {
           <div><div class="muted">Estimated margin</div><strong>${money.format(snap.financials.estimated_margin)}</strong></div>
           <div><div class="muted">Deferred</div><strong>${money.format(snap.financials.deferred)}</strong></div>
         </div>
-        <p class="muted">${snap.time.period}: ${snap.time.billable_hours} billable h · ${snap.time.nonbillable_hours} non-billable h · unbilled ${money.format(snap.time.unbilled)}</p>
+        <h3 class="section-title">Active work</h3>
+        <p class="muted">${snap.engagements.filter((item) => item.status !== 'closed' && item.status !== 'cancelled').length} open engagements · unbilled ${money.format(snap.time.unbilled)} · ${snap.time.period}: ${snap.time.billable_hours} billable h</p>
         <div class="work-actions">
           <button type="button" class="btn ghost" id="cust-new-eng">New engagement</button>
           <button type="button" class="btn ghost" id="cust-log-time">Log time</button>
@@ -643,6 +646,21 @@ window.installClientWorkUi = function installClientWorkUi(app) {
         <div class="activity-list">${cards}</div>`;
       root.querySelectorAll('[data-open-engagement]').forEach((button) => {
         button.addEventListener('click', () => focusTab('work', Number(button.dataset.openEngagement)));
+      });
+      root.querySelectorAll('[data-draft-unbilled]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          try {
+            const drafted = await window.api.clientWork.draftInvoice({
+              customer_id: row.id,
+              engagement_id: Number(button.dataset.draftUnbilled),
+              include_time: true,
+            });
+            await notify(`Draft invoice #${drafted.invoice.id} uses ${drafted.billing_model}. Review it before sending.`);
+            await focusTab('invoices', drafted.invoice.id);
+          } catch (error) {
+            await notify(error.message);
+          }
+        });
       });
       $('cust-new-eng').addEventListener('click', () => focusTab('work', null, { creating: true, workCustomerId: row.id }));
       $('cust-log-time').addEventListener('click', () => focusTab('work-time', null, { creating: true, workCustomerId: row.id }));

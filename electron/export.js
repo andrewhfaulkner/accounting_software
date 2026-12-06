@@ -1,5 +1,3 @@
-require('./bootstrap-vendor');
-
 const XLSX = require('xlsx');
 const db = require('./db');
 

@@ -98,6 +98,7 @@ contextBridge.exposeInMainWorld('api', {
     updateProfile: (p) => ipcRenderer.invoke('tax:updateProfile', p),
     updateCompliance: (id, status) => ipcRenderer.invoke('tax:updateCompliance', id, status),
     salesSummary: (year) => ipcRenderer.invoke('tax:salesSummary', year),
+    preview: (p) => ipcRenderer.invoke('tax:preview', p),
   },
   company: {
     get: () => ipcRenderer.invoke('company:get'),
@@ -153,6 +154,22 @@ contextBridge.exposeInMainWorld('api', {
     backupAll: () => ipcRenderer.invoke('settings:backupAll'),
     pick: () => ipcRenderer.invoke('settings:pick'),
     pickNew: () => ipcRenderer.invoke('settings:pickNew'),
+    backupState: () => ipcRenderer.invoke('settings:backupState'),
+    backupNow: (dest) => ipcRenderer.invoke('settings:backupNow', dest),
+    restore: (filePath) => ipcRenderer.invoke('settings:restore', filePath),
+    pickRestore: () => ipcRenderer.invoke('settings:pickRestore'),
+    remoteSave: (p) => ipcRenderer.invoke('settings:remoteSave', p),
+  },
+  contracts: {
+    list: (f) => ipcRenderer.invoke('contracts:list', f),
+    get: (id) => ipcRenderer.invoke('contracts:get', id),
+    create: (p) => ipcRenderer.invoke('contracts:create', p),
+    update: (id, p) => ipcRenderer.invoke('contracts:update', id, p),
+    setStatus: (id, status) => ipcRenderer.invoke('contracts:status', id, status),
+    delete: (id) => ipcRenderer.invoke('contracts:delete', id),
+    reminders: () => ipcRenderer.invoke('contracts:reminders'),
+    dismiss: (id) => ipcRenderer.invoke('contracts:dismiss', id),
+    savePdf: (id) => ipcRenderer.invoke('contracts:pdf', id),
   },
   onNavigate: (handler) => {
     ipcRenderer.removeAllListeners('navigate');

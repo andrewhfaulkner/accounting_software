@@ -6,6 +6,7 @@ const shared = {
   dbPath: null,
   crmApi: null,
   workApi: null,
+  contractsApi: null,
   persistTimer: null,
 };
 
@@ -39,6 +40,14 @@ function workApi() {
 
 function setWorkApi(api) {
   shared.workApi = api;
+}
+
+function contractsApi() {
+  return shared.contractsApi;
+}
+
+function setContractsApi(api) {
+  shared.contractsApi = api;
 }
 
 function normalizeCustomerName(name) {
@@ -154,6 +163,8 @@ module.exports = {
   setCrmApi,
   workApi,
   setWorkApi,
+  contractsApi,
+  setContractsApi,
   normalizeCustomerName,
   rowsFrom,
   queryAll,

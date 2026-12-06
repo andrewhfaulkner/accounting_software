@@ -118,6 +118,112 @@ function backupAllLinkedDatabases() {
   return links.map((link) => backupLinkedDatabase(link.id));
 }
 
+function ensureBackupState() {
+  core.database().run(`
+    CREATE TABLE IF NOT EXISTS backup_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      last_local_backup_at TEXT,
+      last_local_backup_path TEXT,
+      remote_enabled INTEGER NOT NULL DEFAULT 0,
+      remote_kind TEXT NOT NULL DEFAULT '',
+      remote_target TEXT NOT NULL DEFAULT '',
+      remote_last_success_at TEXT,
+      remote_last_error TEXT NOT NULL DEFAULT ''
+    );
+  `);
+  core.database().run(`INSERT OR IGNORE INTO backup_state (id) VALUES (1)`);
+}
+
+function backupState() {
+  assertDb();
+  ensureBackupState();
+  return (
+    queryAll(
+      `SELECT last_local_backup_at, last_local_backup_path, remote_enabled, remote_kind, remote_target,
+              remote_last_success_at, remote_last_error
+       FROM backup_state WHERE id = 1`
+    )[0] || null
+  );
+}
+
+function backupCompanyFile(destDir) {
+  assertDb();
+  flushPersist();
+  const dir = String(destDir || '').trim()
+    ? path.resolve(String(destDir))
+    : path.dirname(core.databasePath());
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error('Choose a folder for the backup');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const dest = path.join(dir, `ledger-local-${stamp}.sqlite`);
+  writeBooksCopy(dest);
+  ensureBackupState();
+  core.database().run(
+    `UPDATE backup_state SET last_local_backup_at = datetime('now'), last_local_backup_path = ? WHERE id = 1`,
+    [dest]
+  );
+  audit('backup', 1, 'local', dest);
+  flushPersist();
+  return { path: dest, ...backupState() };
+}
+
+async function restoreCompanyFile(filePath) {
+  assertDb();
+  flushPersist();
+  const chosen = path.resolve(String(filePath || ''));
+  if (!fs.existsSync(chosen) || !fs.statSync(chosen).isFile()) throw new Error('Backup file not found');
+  const bytes = fs.readFileSync(chosen);
+  if (bytes.subarray(0, 15).toString() !== 'SQLite format 3') {
+    throw new Error('Choose a Versa SQLite backup. Close other copies of Versa before restoring.');
+  }
+  const current = core.databasePath();
+  if (sameFilePath(chosen, current)) throw new Error('That file is already the open books.');
+  const safety = `${current}.before-restore-${Date.now()}`;
+  fs.copyFileSync(current, safety);
+  fs.copyFileSync(chosen, current);
+  const initSqlJs = require('sql.js');
+  const SQL = await initSqlJs({
+    locateFile: (file) => path.join(__dirname, '..', '..', 'node_modules', 'sql.js', 'dist', file),
+  });
+  core.setDatabase(new SQL.Database(fs.readFileSync(current)), current);
+  require('./schema').migrate();
+  audit('backup', 1, 'restored', chosen);
+  flushPersist();
+  return { path: current, safety, bytes: bytes.length };
+}
+
+function setRemoteMeta({ enabled = false, kind = '', target = '' } = {}) {
+  assertDb();
+  ensureBackupState();
+  const mode = String(kind || '').toLowerCase();
+  if (enabled && mode !== 'folder' && mode !== 'https') throw new Error('Remote backup uses a folder or an HTTPS address');
+  const destination = String(target || '').trim();
+  if (enabled && !destination) throw new Error('Enter a folder or an HTTPS address');
+  if (enabled && mode === 'https' && !/^https:\/\//i.test(destination)) {
+    throw new Error('Remote upload address must start with https://');
+  }
+  core.database().run(
+    `UPDATE backup_state SET remote_enabled=?, remote_kind=?, remote_target=?, remote_last_error='' WHERE id=1`,
+    [enabled ? 1 : 0, enabled ? mode : '', enabled ? destination : '']
+  );
+  audit('backup', 1, enabled ? 'remote_on' : 'remote_off', enabled ? destination : '');
+  flushPersist();
+  return backupState();
+}
+
+function recordRemoteResult({ ok, error = '' } = {}) {
+  assertDb();
+  ensureBackupState();
+  if (ok) {
+    core.database().run(
+      `UPDATE backup_state SET remote_last_success_at=datetime('now'), remote_last_error='' WHERE id=1`
+    );
+  } else {
+    core.database().run(`UPDATE backup_state SET remote_last_error=? WHERE id=1`, [String(error || 'Remote backup failed')]);
+  }
+  flushPersist();
+  return backupState();
+}
+
 module.exports = {
   getDatabasePath,
   sameFilePath,
@@ -129,4 +235,9 @@ module.exports = {
   writeBooksCopy,
   backupLinkedDatabase,
   backupAllLinkedDatabases,
+  backupState,
+  backupCompanyFile,
+  restoreCompanyFile,
+  setRemoteMeta,
+  recordRemoteResult,
 };

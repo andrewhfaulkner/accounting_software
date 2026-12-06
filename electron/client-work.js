@@ -190,6 +190,7 @@ function createClientWork(ctx) {
     database.run(`CREATE INDEX IF NOT EXISTS idx_engagements_customer ON engagements(customer_id);`);
     database.run(`CREATE INDEX IF NOT EXISTS idx_time_customer ON time_entries(customer_id);`);
     database.run(`CREATE INDEX IF NOT EXISTS idx_time_engagement ON time_entries(engagement_id);`);
+    database.run(`CREATE INDEX IF NOT EXISTS idx_time_entries_task ON time_entries(task_id);`);
     ensureColumn('expenses', 'engagement_id', 'INTEGER');
     ensureColumn('expenses', 'pass_through', 'INTEGER NOT NULL DEFAULT 0');
     ensureColumn('expenses', 'markup_percent', 'REAL NOT NULL DEFAULT 0');
@@ -1201,6 +1202,14 @@ function createClientWork(ctx) {
       includePass ? 'passthrough' : '',
     ].filter(Boolean);
     const work_source = sources.length === 1 ? sources[0] : 'mixed';
+    const billingLabels = {
+      time: 'Time and materials',
+      retainer: 'Retainer',
+      fixed: 'Fixed fee',
+      passthrough: 'Pass-through expenses',
+      mixed: 'Mixed billing',
+    };
+    const billing_model = billingLabels[work_source] || work_source;
     let invoice;
     try {
       invoice = createInvoice({
@@ -1209,7 +1218,7 @@ function createClientWork(ctx) {
         issue_date: payload.issue_date || today(),
         notes:
           payload.notes ||
-          `Draft from ${engagement.name} (${work_source}). Review before sending.`,
+          `Billing model: ${billing_model}. Draft from ${engagement.name}. Review before sending.`,
         taxable: false,
         items,
       });
@@ -1253,6 +1262,7 @@ function createClientWork(ctx) {
     return {
       invoice: getInvoice(invoice.id),
       work_source,
+      billing_model,
       recognized: retainerPlan?.recognize ? retainerPlan.amount : 0,
       deferred_balance: deferredBalance(engagement.id),
     };
