@@ -64,17 +64,22 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .subnav .subtab.active { background: var(--accent-soft); border-color: #cfe0d6; color: var(--accent); }
 .chart { margin: 8px 0 16px; }
-.chart-bars {
+.chart-legend { display: flex; gap: 14px; flex-wrap: wrap; margin: 0 0 8px; font-size: 0.82rem; color: var(--muted); }
+.chart-legend i {
+  display: inline-block; width: 16px; height: 3px; margin-right: 6px; border-radius: 99px; vertical-align: middle;
+}
+.cash-bars {
   display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px;
-  align-items: end; height: 160px; padding-top: 8px;
+  align-items: end; height: 168px;
 }
-.chart-col { display: flex; flex-direction: column; align-items: center; height: 100%; gap: 4px; }
-.chart-plot { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; min-height: 0; }
-.chart-bar {
-  width: 100%; max-width: 28px; background: var(--accent); border-radius: 6px 6px 2px 2px; min-height: 2px;
-}
-.chart-bar.expense { background: #8aa394; }
-.chart-col span { font-size: 0.68rem; color: var(--muted); }
+.cash-col { display: flex; flex-direction: column; align-items: center; height: 100%; gap: 4px; }
+.cash-pair { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 3px; min-height: 0; }
+.cash-in, .cash-out { width: 42%; border-radius: 5px 5px 2px 2px; min-height: 0; }
+.cash-in { background: #1f6b4a; }
+.cash-out { background: #c47b4a; }
+.cash-col span { font-size: 0.68rem; color: var(--muted); }
+.line-chart { width: 100%; height: auto; display: block; }
+.line-chart text { font-family: var(--font); }
 .workspace.list-hidden { grid-template-columns: 1fr; }
 .workspace.list-hidden .list-pane { display: none; }
 .tab:hover { background: #eef2ee; color: var(--ink); }
@@ -155,7 +160,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   width: 100%;
   margin: 0;
 }
-.detail-card.dashboard-wide .chart-bar { max-width: none; width: 72%; }
+.detail-card.dashboard-wide .cash-in,
+.detail-card.dashboard-wide .cash-out { width: 46%; }
 .invoice-status-field {
   display: flex;
   flex-direction: column;

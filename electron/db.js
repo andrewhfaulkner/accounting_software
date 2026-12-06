@@ -2382,6 +2382,19 @@ function monthlyResults(year) {
        GROUP BY ym, a.account_type`
     )
   );
+  const cashRows = rowsFrom(
+    db.exec(
+      `SELECT substr(je.entry_date, 1, 7) AS ym,
+              COALESCE(SUM(jl.debit), 0) AS debits, COALESCE(SUM(jl.credit), 0) AS credits
+       FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.entry_id
+       JOIN accounts a ON a.id = jl.account_id
+       WHERE je.deleted_at IS NULL
+         AND substr(je.entry_date, 1, 4) = '${y}'
+         AND a.code = '1000'
+       GROUP BY ym`
+    )
+  );
   const labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return labels.map((label, index) => {
     const ym = `${y}-${String(index + 1).padStart(2, '0')}`;
@@ -2391,12 +2404,18 @@ function monthlyResults(year) {
     const expenses = rows
       .filter((row) => row.ym === ym && (row.account_type === 'expense' || row.account_type === 'cogs'))
       .reduce((sum, row) => sum + Number(row.debits || 0) - Number(row.credits || 0), 0);
+    const cash = cashRows.find((row) => row.ym === ym);
+    const cashIn = Number(cash?.debits || 0);
+    const cashOut = Number(cash?.credits || 0);
     return {
       month: ym,
       label,
       income: money(income),
       expenses: money(expenses),
       net: money(income - expenses),
+      cashIn: money(cashIn),
+      cashOut: money(cashOut),
+      cash: money(cashIn - cashOut),
     };
   });
 }

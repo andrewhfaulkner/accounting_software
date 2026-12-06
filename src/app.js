@@ -612,19 +612,93 @@ function invoiceKanbanHtml() {
     ${voidNote}`;
 }
 
-function barChart(title, months, key, className) {
-  const max = Math.max(1, ...months.map((month) => Math.abs(Number(month[key]) || 0)));
-  const cols = months
+function chartLegend(items) {
+  return `<div class="chart-legend">${items
+    .map((item) => `<span><i style="background:${item.color}"></i>${escapeHtml(item.label)}</span>`)
+    .join('')}</div>`;
+}
+
+function cashFlowChart(months) {
+  const rows = months || [];
+  const max = Math.max(1, ...rows.map((month) => Math.max(Number(month.cashIn) || 0, Number(month.cashOut) || 0)));
+  const cols = rows
     .map((month) => {
-      const value = Number(month[key]) || 0;
-      const height = Math.max(2, Math.round((Math.abs(value) / max) * 100));
-      return `<div class="chart-col" title="${escapeHtml(month.label)} ${money.format(value)}">
-        <div class="chart-plot"><div class="chart-bar ${className || ''}" style="height:${value ? height : 2}%"></div></div>
+      const cashIn = Number(month.cashIn) || 0;
+      const cashOut = Number(month.cashOut) || 0;
+      const net = Number(month.cash) || 0;
+      const inHeight = cashIn ? Math.max(2, Math.round((cashIn / max) * 100)) : 0;
+      const outHeight = cashOut ? Math.max(2, Math.round((cashOut / max) * 100)) : 0;
+      return `<div class="cash-col" title="${escapeHtml(month.label)} in ${money.format(cashIn)} · out ${money.format(cashOut)} · net ${money.format(net)}">
+        <div class="cash-pair">
+          <div class="cash-in" style="height:${inHeight}%"></div>
+          <div class="cash-out" style="height:${outHeight}%"></div>
+        </div>
         <span>${escapeHtml(month.label)}</span>
       </div>`;
     })
     .join('');
-  return `<div class="chart"><h3 class="section-title">${escapeHtml(title)}</h3><div class="chart-bars">${cols}</div></div>`;
+  return `<div class="chart">
+    <h3 class="section-title">Cash flow</h3>
+    ${chartLegend([
+      { label: 'Cash in', color: '#1f6b4a' },
+      { label: 'Cash out', color: '#c47b4a' },
+    ])}
+    <div class="cash-bars">${cols}</div>
+    <p class="muted">Cash in and cash out on the Cash account. Net for the month is in and out combined.</p>
+  </div>`;
+}
+
+function trendLineChart(months) {
+  const rows = months || [];
+  const series = [
+    { key: 'income', label: 'Revenue', color: '#1f6b4a' },
+    { key: 'expenses', label: 'Expenses', color: '#9b2c2c' },
+    { key: 'net', label: 'Net', color: '#2f5f8a' },
+  ];
+  const width = 720;
+  const height = 220;
+  const pad = { l: 12, r: 12, t: 14, b: 28 };
+  const values = rows.flatMap((month) => series.map((item) => Number(month[item.key]) || 0));
+  const min = Math.min(0, ...values);
+  const max = Math.max(1, ...values);
+  const span = max - min || 1;
+  const innerW = width - pad.l - pad.r;
+  const innerH = height - pad.t - pad.b;
+  const xAt = (index) => pad.l + (rows.length <= 1 ? innerW / 2 : (index / (rows.length - 1)) * innerW);
+  const yAt = (value) => pad.t + ((max - value) / span) * innerH;
+  const zero = yAt(0);
+  const paths = series
+    .map((item) => {
+      const d = rows
+        .map((month, index) => {
+          const command = index === 0 ? 'M' : 'L';
+          return `${command}${xAt(index).toFixed(1)},${yAt(Number(month[item.key]) || 0).toFixed(1)}`;
+        })
+        .join(' ');
+      const dots = rows
+        .map((month, index) => {
+          const value = Number(month[item.key]) || 0;
+          return `<circle cx="${xAt(index).toFixed(1)}" cy="${yAt(value).toFixed(1)}" r="3.2" fill="${item.color}"><title>${escapeHtml(`${month.label} ${item.label} ${money.format(value)}`)}</title></circle>`;
+        })
+        .join('');
+      return `<path d="${d}" fill="none" stroke="${item.color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" />${dots}`;
+    })
+    .join('');
+  const labels = rows
+    .map(
+      (month, index) =>
+        `<text x="${xAt(index).toFixed(1)}" y="${height - 8}" text-anchor="middle" fill="#5f6f66" font-size="11">${escapeHtml(month.label)}</text>`
+    )
+    .join('');
+  return `<div class="chart">
+    <h3 class="section-title">Revenue, expenses, and net</h3>
+    ${chartLegend(series)}
+    <svg class="line-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Revenue, expenses, and net by month">
+      <line x1="${pad.l}" y1="${zero.toFixed(1)}" x2="${width - pad.r}" y2="${zero.toFixed(1)}" stroke="#d8ddd6" stroke-width="1" />
+      ${paths}
+      ${labels}
+    </svg>
+  </div>`;
 }
 
 async function openInvoiceFromBoard(id) {
@@ -647,8 +721,8 @@ async function renderDashboard() {
     `Income & revenue · ${d.year}`,
     `<label class="muted">Year <input id="graph-year" type="number" min="2020" max="2100" value="${state.year}" style="width:90px" /></label>`,
     `${companyBanner}
-    ${barChart('Revenue by month', months, 'income')}
-    ${barChart('Expenses by month', months, 'expenses', 'expense')}
+    ${cashFlowChart(months)}
+    ${trendLineChart(months)}
     ${d.salesTax.nexusAlert ? `<div class="alert-banner warn">Texas remote-seller nexus alert: books revenue at/above $${(d.salesTax.nexusThreshold).toLocaleString()}.</div>` : ''}
     ${!d.franchiseUnder ? `<div class="alert-banner warn">Franchise no-tax-due threshold may be exceeded — review Tax → Compliance.</div>` : ''}
     <div class="stat-row">
