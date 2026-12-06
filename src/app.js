@@ -624,6 +624,54 @@ function readRepeatRows(root, rowAttr) {
   });
 }
 
+function customerPipelineHtml(row) {
+  const stages = [
+    ['lead', 'Lead'],
+    ['qualified', 'Qualified'],
+    ['proposal', 'Proposal'],
+    ['negotiation', 'Negotiation'],
+    ['won', 'Won'],
+    ['lost', 'Lost'],
+  ];
+  const deals = row?.relationship?.deals || [];
+  const open = deals.filter((deal) => deal.stage !== 'won' && deal.stage !== 'lost');
+  const order = { lead: 1, qualified: 2, proposal: 3, negotiation: 4 };
+  let stage = '';
+  let caption = 'Not on the pipeline';
+  if (open.length) {
+    open.sort((a, b) => (order[b.stage] || 0) - (order[a.stage] || 0) || Number(b.id) - Number(a.id));
+    stage = open[0].stage;
+    caption = open[0].name;
+  } else if (deals.some((deal) => deal.stage === 'won')) {
+    const won = deals.find((deal) => deal.stage === 'won');
+    stage = 'won';
+    caption = won.name;
+  } else if (deals.some((deal) => deal.stage === 'lost')) {
+    const lost = deals.find((deal) => deal.stage === 'lost');
+    stage = 'lost';
+    caption = lost.name;
+  }
+  const index = stages.findIndex(([id]) => id === stage);
+  const segs = stages
+    .map(([id], i) => {
+      let cls = 'seg';
+      if (stage === 'lost' && id === 'lost') cls += ' lost current';
+      else if (stage && stage !== 'lost' && i < index) cls += ' done';
+      else if (stage && stage !== 'lost' && i === index) cls += ' current';
+      return `<span class="${cls}"></span>`;
+    })
+    .join('');
+  const labels = stages
+    .map(([id, label]) => `<span class="${id === stage ? 'current' : ''}">${label}</span>`)
+    .join('');
+  const stageLabel = stage ? stages.find(([id]) => id === stage)[1] : 'No deal';
+  return `<div class="pipeline-progress" title="${escapeHtml(caption)}">
+    <div class="track" aria-hidden="true">${segs}</div>
+    <div class="labels">${labels}</div>
+    <div class="meta">${escapeHtml(stageLabel)} · ${escapeHtml(caption)}</div>
+  </div>`;
+}
+
 function renderCustomerDetail(row) {
   const isNew = !row;
   let contacts = (row?.contacts?.length ? row.contacts : [{ name: row?.contact || '', email: row?.email || '', phone: row?.phone || '', is_primary: true, is_billing: true }]).map((c) => ({ ...c }));
@@ -632,9 +680,16 @@ function renderCustomerDetail(row) {
 
   $('detail-root').innerHTML = detailShell(
     isNew ? 'New customer' : escapeHtml(row.name),
-    `${isNew ? '' : '<button type="button" class="btn danger" id="detail-delete">Delete</button>'}
+    `${customerPipelineHtml(row)}
+     <button type="button" class="btn ghost" id="detail-notes">Notes & interactions</button>
+     ${isNew ? '' : '<button type="button" class="btn danger" id="detail-delete">Delete</button>'}
      <button type="button" class="btn primary" id="detail-save">Save</button>`,
-    `<div class="field-grid">
+    `<div class="customer-subtabs" role="tablist" aria-label="Customer">
+      <button type="button" class="subtab active" data-customer-pane="basic">Basic information</button>
+      <button type="button" class="subtab" data-customer-pane="notes">Notes & interactions</button>
+    </div>
+    <div id="customer-pane-basic">
+    <div class="field-grid">
       <div class="company-section-title">Customer</div>
       <label class="field">Name<input id="d-name" value="${escapeHtml(row?.name || '')}" /></label>
       <label class="field">Account #<input id="d-acct" value="${escapeHtml(row?.account_number || '')}" /></label>
@@ -664,7 +719,6 @@ function renderCustomerDetail(row) {
       <label class="field">City<input id="d-ship-city" value="${escapeHtml(row?.shipping_city || '')}" /></label>
       <label class="field">State<input id="d-ship-state" maxlength="2" value="${escapeHtml(row?.shipping_state || '')}" /></label>
       <label class="field">ZIP<input id="d-ship-zip" value="${escapeHtml(row?.shipping_postal_code || '')}" /></label>
-      <label class="field full">Notes<textarea id="d-notes" rows="2">${escapeHtml(row?.notes || '')}</textarea></label>
     </div>
     <div id="crm-customer-extra"></div>
     <h3 class="section-title">Contacts</h3>
@@ -672,7 +726,20 @@ function renderCustomerDetail(row) {
     <button type="button" class="btn ghost" id="add-contact">Add contact</button>
     <h3 class="section-title">Accounts</h3>
     <div id="d-accounts" class="repeat-list"></div>
-    <button type="button" class="btn ghost" id="add-account">Add account</button>`
+    <button type="button" class="btn ghost" id="add-account">Add account</button>
+    </div>
+    <div id="customer-pane-notes" class="hidden">
+      <label class="field full">Profile notes<textarea id="d-notes" rows="3">${escapeHtml(row?.notes || '')}</textarea></label>
+      <h3 class="section-title">Add an interaction</h3>
+      <div class="field-grid">
+        <label class="field">Type<select id="c-act-type"><option value="note">Note</option><option value="call">Call</option><option value="email">Email</option><option value="meeting">Meeting</option><option value="task">Task</option></select></label>
+        <label class="field">Due<input id="c-act-due" type="date" /></label>
+        <label class="field full">Subject<input id="c-act-subject" /></label>
+        <label class="field full">What happened<textarea id="c-act-body" rows="3"></textarea></label>
+      </div>
+      <button type="button" class="btn ghost" id="c-act-save">Save interaction</button>
+      <div id="customer-activity-list" class="activity-list"></div>
+    </div>`
   );
 
   const contactsRoot = $('d-contacts');
@@ -714,6 +781,79 @@ function renderCustomerDetail(row) {
     accounts.splice(Number(e.target.dataset.removeAccount), 1);
     renderAccounts();
   });
+
+  function showCustomerPane(name) {
+    document.querySelectorAll('[data-customer-pane]').forEach((button) => {
+      const on = button.dataset.customerPane === name;
+      button.classList.toggle('active', on);
+      button.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    $('customer-pane-basic').classList.toggle('hidden', name !== 'basic');
+    $('customer-pane-notes').classList.toggle('hidden', name !== 'notes');
+    if (name === 'notes') $('c-act-subject')?.focus();
+  }
+  document.querySelectorAll('[data-customer-pane]').forEach((button) => {
+    button.addEventListener('click', () => showCustomerPane(button.dataset.customerPane));
+  });
+  $('detail-notes').addEventListener('click', () => showCustomerPane('notes'));
+
+  async function renderInteractions() {
+    const list = $('customer-activity-list');
+    if (!list) return;
+    if (isNew || !window.api.crm) {
+      list.innerHTML = '<p class="muted">Save the customer before recording interactions.</p>';
+      return;
+    }
+    const items = (await window.api.crm.activities.list({ customer_id: row.id })).slice().sort((a, b) => b.id - a.id);
+    list.innerHTML = items.length
+      ? items
+          .map((activity) => {
+            const when = escapeHtml(activity.created_at || activity.due_date || '');
+            const done = activity.status === 'done';
+            return `<div class="record-card activity-card">
+              <div>
+                <strong>${escapeHtml(activity.activity_type)}</strong> ${escapeHtml(activity.subject || '')}
+                <div class="meta">${when}${activity.due_date ? ` · due ${escapeHtml(activity.due_date)}` : ''}${done ? ' · done' : ''}${activity.overdue ? ' · overdue' : ''}</div>
+                ${activity.body ? `<div>${escapeHtml(activity.body)}</div>` : ''}
+              </div>
+              ${activity.activity_type === 'task' && !done ? `<button type="button" class="btn ghost" data-complete-activity="${activity.id}">Done</button>` : ''}
+            </div>`;
+          })
+          .join('')
+      : '<p class="muted">No notes or interactions yet.</p>';
+  }
+  $('customer-activity-list').addEventListener('click', async (event) => {
+    const id = event.target.dataset.completeActivity;
+    if (!id) return;
+    try {
+      await window.api.crm.activities.complete(Number(id));
+      await renderInteractions();
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
+  $('c-act-save').addEventListener('click', async () => {
+    if (isNew) {
+      await notify('Save the customer before recording an interaction.');
+      return;
+    }
+    try {
+      await window.api.crm.activities.create({
+        customer_id: row.id,
+        activity_type: $('c-act-type').value,
+        due_date: $('c-act-due').value || null,
+        subject: $('c-act-subject').value.trim(),
+        body: $('c-act-body').value.trim(),
+      });
+      $('c-act-subject').value = '';
+      $('c-act-body').value = '';
+      $('c-act-due').value = '';
+      await renderInteractions();
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
+  renderInteractions();
 
   $('detail-save').addEventListener('click', async () => {
     try {

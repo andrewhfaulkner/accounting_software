@@ -599,35 +599,7 @@ window.installCrmUi = function installCrmUi(app) {
             `<button type="button" class="record-card" data-open-deal="${deal.id}" style="text-align:left"><strong>${escapeHtml(deal.name)}</strong><div class="meta">${escapeHtml(deal.stage)} · ${money.format(deal.estimated_value || 0)}${deal.accounting_status ? ` · invoice ${escapeHtml(deal.accounting_status)}` : ''}</div></button>`
         )
         .join('')}</div>
-      <h3 class="section-title">Open follow-ups</h3>
-      <div class="mini-list">${
-        tasks.length
-          ? tasks
-              .map(
-                (task) =>
-                  `<div class="record-card">${escapeHtml(task.subject || task.activity_type)} · ${escapeHtml(task.due_date || 'no date')}${task.overdue ? ' · overdue' : ''}</div>`
-              )
-              .join('')
-          : '<p class="muted">None.</p>'
-      }</div>
-      <h3 class="section-title">Recent activity</h3>
-      <div class="mini-list">${
-        recent.length
-          ? recent
-              .map(
-                (activity) =>
-                  `<div class="record-card"><strong>${escapeHtml(activity.activity_type)}</strong> ${escapeHtml(activity.subject || '')}<div class="meta">${escapeHtml(activity.body || '')}</div></div>`
-              )
-              .join('')
-          : '<p class="muted">No activity yet.</p>'
-      }</div>
-      <div class="field-grid">
-        <label class="field">Type<select id="c-act-type"><option>note</option><option>task</option><option>call</option><option>email</option><option>meeting</option></select></label>
-        <label class="field">Due<input id="c-act-due" type="date" /></label>
-        <label class="field full">Subject<input id="c-act-subject" /></label>
-        <label class="field full">Notes<textarea id="c-act-body" rows="2"></textarea></label>
-      </div>
-      <button type="button" class="btn ghost" id="c-act-save">Add to history</button>`;
+      <p class="muted">${tasks.length} open follow-up${tasks.length === 1 ? '' : 's'}${recent.length ? ` · ${recent.length} recent interaction${recent.length === 1 ? '' : 's'}` : ''}. Use Notes & interactions for the full history.</p>`;
     host.querySelectorAll('[data-open-deal]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         state.tab = 'pipeline';
@@ -640,21 +612,6 @@ window.installCrmUi = function installCrmUi(app) {
         await refreshList({ keepSelection: true });
         await showSelectedDetail();
       });
-    });
-    $('c-act-save').addEventListener('click', async () => {
-      try {
-        await window.api.crm.activities.create({
-          customer_id: row.id,
-          activity_type: $('c-act-type').value,
-          due_date: $('c-act-due').value || null,
-          subject: $('c-act-subject').value.trim(),
-          body: $('c-act-body').value.trim(),
-        });
-        const fresh = await window.api.customers.get(row.id);
-        fillCustomerExtra(fresh);
-      } catch (error) {
-        await notify(error.message);
-      }
     });
   }
 

@@ -198,6 +198,28 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .pdf-preview-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 #pdf-preview-frame { flex: 1; width: 100%; border: 0; background: #525659; }
 
+.detail-actions { align-items: center; }
+.pipeline-progress { width: 320px; flex: 0 0 320px; }
+.pipeline-progress .track { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; height: 8px; }
+.pipeline-progress .seg { background: #e4e8e3; border-radius: 99px; min-height: 8px; }
+.pipeline-progress .seg.done,
+.pipeline-progress .seg.current { background: var(--accent); }
+.pipeline-progress .seg.lost { background: var(--danger); }
+.pipeline-progress .labels {
+  display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; margin-top: 3px;
+  font-size: 0.62rem; color: var(--muted); text-align: center; line-height: 1.1;
+}
+.pipeline-progress .labels span.current { color: var(--ink); font-weight: 700; }
+.pipeline-progress .meta { margin-top: 2px; font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.customer-subtabs { display: flex; gap: 6px; margin: 0 0 14px; }
+.customer-subtabs .subtab {
+  border: 1px solid transparent; background: transparent; padding: 6px 12px;
+  border-radius: 999px; cursor: pointer; color: var(--muted); font-weight: 650;
+}
+.customer-subtabs .subtab.active { background: var(--accent-soft); border-color: #cfe0d6; color: var(--accent); }
+.activity-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.activity-card { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+
 @media (max-width: 1100px) {
   .workspace { grid-template-columns: 1fr; }
   .list-pane { max-height: 36vh; }
