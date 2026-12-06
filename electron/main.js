@@ -58,6 +58,18 @@ function buildAppMenu() {
         submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { role: 'togglefullscreen' }],
       },
       { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] },
+      {
+        label: 'Settings',
+        submenu: [
+          {
+            label: 'Linked databases',
+            click: () => {
+              if (!mainWindow || mainWindow.isDestroyed()) return;
+              mainWindow.webContents.send('navigate', 'settings');
+            },
+          },
+        ],
+      },
     ])
   );
 }
@@ -223,6 +235,31 @@ handle('company:setLogo', (_e, p) => db.setCompanyLogo(p || {}));
 handle('company:clearLogo', () => db.clearCompanyLogo());
 handle('audit:list', (_e, limit) => db.listAuditEvents({ limit }));
 handle('db:path', () => db.getDatabasePath());
+handle('settings:links', () => db.listLinkedDatabases());
+handle('settings:link', (_e, p) => db.linkDatabase(p || {}));
+handle('settings:unlink', (_e, id) => db.unlinkDatabase(id));
+handle('settings:backup', (_e, id) => db.backupLinkedDatabase(id));
+handle('settings:backupAll', () => db.backupAllLinkedDatabases());
+handle('settings:pick', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Link an external database',
+    filters: [{ name: 'SQLite database', extensions: ['sqlite', 'sqlite3', 'db'] }],
+    properties: ['openFile'],
+  });
+  restoreRendererFocus();
+  if (result.canceled || !result.filePaths?.[0]) return { canceled: true };
+  return { canceled: false, path: result.filePaths[0] };
+});
+handle('settings:pickNew', async () => {
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: 'New backup database',
+    defaultPath: 'versa-books-backup.sqlite',
+    filters: [{ name: 'SQLite database', extensions: ['sqlite', 'sqlite3', 'db'] }],
+  });
+  restoreRendererFocus();
+  if (result.canceled || !result.filePath) return { canceled: true };
+  return { canceled: false, path: result.filePath };
+});
 
 handle('export:excel', async () => {
   const stamp = new Date().toISOString().slice(0, 10);

@@ -145,4 +145,17 @@ contextBridge.exposeInMainWorld('api', {
   },
   exportExcel: () => ipcRenderer.invoke('export:excel'),
   dbPath: () => ipcRenderer.invoke('db:path'),
+  settings: {
+    list: () => ipcRenderer.invoke('settings:links'),
+    link: (p) => ipcRenderer.invoke('settings:link', p),
+    unlink: (id) => ipcRenderer.invoke('settings:unlink', id),
+    backup: (id) => ipcRenderer.invoke('settings:backup', id),
+    backupAll: () => ipcRenderer.invoke('settings:backupAll'),
+    pick: () => ipcRenderer.invoke('settings:pick'),
+    pickNew: () => ipcRenderer.invoke('settings:pickNew'),
+  },
+  onNavigate: (handler) => {
+    ipcRenderer.removeAllListeners('navigate');
+    ipcRenderer.on('navigate', (_event, tab) => handler(tab));
+  },
 });

@@ -231,18 +231,19 @@ function closeAppModal(result) {
   modalResolver = null;
   if (resolve) resolve(value);
 }
-function showAppModal(message, { confirm = false, prompt = false } = {}) {
+function showAppModal(message, { confirm = false, prompt = false, okLabel, cancelLabel, defaultValue = '' } = {}) {
   return new Promise((resolve) => {
     if (modalResolver) closeAppModal(false);
     modalResolver = resolve;
     $('app-modal-title').textContent = message;
     const input = $('app-modal-input');
     if (input) {
-      input.value = '';
+      input.value = defaultValue;
       input.classList.toggle('hidden', !prompt);
     }
+    $('app-modal-cancel').textContent = cancelLabel || 'Cancel';
     $('app-modal-cancel').classList.toggle('hidden', !(confirm || prompt));
-    $('app-modal-ok').textContent = prompt ? 'Save' : confirm ? 'Confirm' : 'OK';
+    $('app-modal-ok').textContent = okLabel || (prompt ? 'Save' : confirm ? 'Confirm' : 'OK');
     $('app-modal').classList.remove('hidden');
     if (prompt && input) input.focus();
     else $('app-modal-ok').focus();
@@ -254,8 +255,34 @@ function notify(message) {
 function askConfirm(message) {
   return showAppModal(message, { confirm: true });
 }
-function askText(message) {
-  return showAppModal(message, { prompt: true });
+function askText(message, defaultValue = '') {
+  return showAppModal(message, { prompt: true, defaultValue });
+}
+function askSaveOrExit(message) {
+  return showAppModal(message, { confirm: true, okLabel: 'Save', cancelLabel: 'Exit' });
+}
+
+let pendingNewCustomer = null;
+let leavingNewCustomer = false;
+async function confirmLeaveNewCustomer() {
+  if (!pendingNewCustomer) return true;
+  if (leavingNewCustomer) return false;
+  leavingNewCustomer = true;
+  try {
+    const save = await askSaveOrExit('This new customer has not been saved. Save it, or exit without saving?');
+    if (!save) {
+      pendingNewCustomer = null;
+      return true;
+    }
+    const result = await pendingNewCustomer.save({ showRecord: false });
+    if (result === 'saved') {
+      await refreshList();
+      return true;
+    }
+    return false;
+  } finally {
+    leavingNewCustomer = false;
+  }
 }
 function wireAppModal() {
   $('app-modal-ok').addEventListener('click', () => {
@@ -498,6 +525,7 @@ function renderList() {
   root.innerHTML = rows.length ? rows.join('') : `<div class="list-empty">Nothing here yet.</div>`;
   root.querySelectorAll('.list-item').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      if (!(await confirmLeaveNewCustomer())) return;
       state.creating = false;
       const raw = btn.dataset.id;
       state.selectedId = /^\d+$/.test(raw) ? Number(raw) : raw;
@@ -1251,7 +1279,10 @@ function renderCustomerDetail(row) {
   }
   renderWorkLogs();
 
-  $('detail-save').addEventListener('click', async () => {
+  let customerSaveInFlight = false;
+  async function persistCustomer({ showRecord = true } = {}) {
+    if (customerSaveInFlight) return 'failed';
+    customerSaveInFlight = true;
     try {
       syncContactsFromDom();
       syncAccountsFromDom();
@@ -1298,25 +1329,35 @@ function renderCustomerDetail(row) {
             `A customer already matches on ${match.matchedOn}: ${match.customer.name}. Open that record instead of creating a duplicate?`
           );
           if (openExisting) {
+            pendingNewCustomer = null;
             state.creating = false;
             state.selectedId = match.customer.id;
             await refreshList({ keepSelection: true });
             await showSelectedDetail();
-            return;
+            return 'opened-existing';
           }
         }
       }
       const saved = isNew
         ? await window.api.customers.create(payload)
         : await window.api.customers.update(row.id, payload);
+      pendingNewCustomer = null;
       state.creating = false;
       state.selectedId = saved.id;
-      await refreshList();
-      await showSelectedDetail();
+      if (showRecord) {
+        await refreshList();
+        await showSelectedDetail();
+      }
+      return 'saved';
     } catch (error) {
       await notify(error.message);
+      return 'failed';
+    } finally {
+      customerSaveInFlight = false;
     }
-  });
+  }
+  if (isNew) pendingNewCustomer = { save: persistCustomer };
+  $('detail-save').addEventListener('click', () => persistCustomer({ showRecord: true }));
   if (!isNew) {
     $('detail-delete').addEventListener('click', async () => {
       if (!(await askConfirm('Delete this customer?'))) return;
@@ -1983,13 +2024,123 @@ function renderComplianceItem(item) {
   $('c-done').addEventListener('click', () => setStatus('done'));
 }
 
+function formatBackupTime(value) {
+  if (!value) return 'Not backed up yet';
+  const date = new Date(`${String(value).replace(' ', 'T')}Z`);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return `${new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date)} ET`;
+}
+
+async function renderSettings() {
+  const links = await window.api.settings.list();
+  const booksPath = await window.api.dbPath();
+  const rows = links.length
+    ? links
+        .map(
+          (link) => `<div class="record-card activity-card">
+            <div>
+              <strong>${escapeHtml(link.name)}</strong>
+              <div class="settings-path">${escapeHtml(link.path)}</div>
+              <div class="meta">Last backup ${escapeHtml(formatBackupTime(link.last_backup_at))}</div>
+            </div>
+            <div class="detail-actions">
+              <button type="button" class="btn ghost" data-backup-link="${link.id}">Back up</button>
+              <button type="button" class="btn danger" data-remove-link="${link.id}">Remove</button>
+            </div>
+          </div>`
+        )
+        .join('')
+    : '<p class="muted">No external databases linked yet.</p>';
+  $('detail-root').innerHTML = detailShell(
+    'Settings',
+    `<button type="button" class="btn ghost" id="settings-link">Link database</button>
+     <button type="button" class="btn ghost" id="settings-new">New backup file</button>
+     <button type="button" class="btn primary" id="settings-backup-all">Back up books</button>`,
+    `<p class="muted">Local books stay in the SQLite file on this computer. A linked database is another SQLite file. Back up copies the current books into that file.</p>
+     <div class="record-card"><div class="muted">Local books</div><strong class="settings-path">${escapeHtml(booksPath)}</strong></div>
+     <h3 class="section-title">Linked databases</h3>
+     <div class="line-items" id="settings-links">${rows}</div>`
+  );
+
+  async function linkChosen(chosen) {
+    if (!chosen || chosen.canceled || !chosen.path) return;
+    const base = chosen.path.split(/[/\\]/).pop() || 'Backup';
+    const suggested = base.replace(/\.(sqlite3?|db)$/i, '') || 'Backup';
+    const name = await askText('Name this linked database', suggested);
+    if (!name) return;
+    await window.api.settings.link({ name, path: chosen.path });
+    await renderSettings();
+  }
+
+  $('settings-link').addEventListener('click', async () => {
+    try {
+      await linkChosen(await window.api.settings.pick());
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
+  $('settings-new').addEventListener('click', async () => {
+    try {
+      await linkChosen(await window.api.settings.pickNew());
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
+  $('settings-backup-all').addEventListener('click', async () => {
+    if (!links.length) {
+      await notify('Link a database before backing up.');
+      return;
+    }
+    const ok = await askConfirm(
+      `Back up the local books to ${links.length} linked database${links.length === 1 ? '' : 's'}? This replaces those files.`
+    );
+    if (!ok) return;
+    try {
+      await window.api.settings.backupAll();
+      await notify('Books backed up to every linked database.');
+      await renderSettings();
+    } catch (error) {
+      await notify(error.message);
+      await renderSettings();
+    }
+  });
+  $('settings-links').addEventListener('click', async (event) => {
+    const backupId = event.target.dataset.backupLink;
+    const removeId = event.target.dataset.removeLink;
+    if (!backupId && !removeId) return;
+    const link = links.find((item) => String(item.id) === String(backupId || removeId));
+    if (!link) return;
+    try {
+      if (backupId) {
+        const ok = await askConfirm(`Back up the local books to ${link.name}? This replaces the file at ${link.path}.`);
+        if (!ok) return;
+        await window.api.settings.backup(link.id);
+        await notify(`Books backed up to ${link.name}.`);
+      } else {
+        const ok = await askConfirm(`Remove the link to ${link.name}? The file itself stays where it is.`);
+        if (!ok) return;
+        await window.api.settings.unlink(link.id);
+      }
+      await renderSettings();
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
+}
+
 function showEmptyDetail() {
   $('detail-root').innerHTML = `<div class="detail-empty"><h2>Select a record</h2><p>Choose an item on the left, or click New.</p></div>`;
 }
 
 async function showSelectedDetail() {
   syncListPane();
+  if (!(state.tab === 'customers' && state.creating)) pendingNewCustomer = null;
   if (uiHooks.showDetail && (await uiHooks.showDetail())) return;
+  if (state.tab === 'settings') return renderSettings();
   if (state.tab === 'dashboard') return renderDashboard();
   if (state.tab === 'company') return renderCompanyProfile();
   if (state.tab === 'salestax') return renderSalesTax();
@@ -2110,7 +2261,7 @@ function activeSection() {
 function syncListPane() {
   const workspace = document.querySelector('.workspace');
   if (!workspace) return;
-  workspace.classList.toggle('list-hidden', state.tab === 'dashboard' || state.tab === 'company');
+  workspace.classList.toggle('list-hidden', state.tab === 'dashboard' || state.tab === 'company' || state.tab === 'settings');
 }
 
 function renderSubnav() {
@@ -2140,6 +2291,7 @@ async function switchSection(section) {
 }
 
 async function switchTab(tab) {
+  if (!(await confirmLeaveNewCustomer())) return;
   state.tab = tab;
   state.creating = false;
   state.selectedId = null;
@@ -2164,6 +2316,7 @@ async function switchTab(tab) {
   if (tab === 'reports') state.selectedId = 'pl';
   if (tab === 'salestax') state.selectedId = 'summary';
   if (tab === 'compliance') state.selectedId = 'overview';
+  if (tab === 'settings') state.selectedId = 'databases';
   await showSelectedDetail();
   renderList();
 }
@@ -2179,6 +2332,7 @@ function wireEvents() {
   $('btn-export').addEventListener('click', exportExcelWorkbook);
   $('btn-new').addEventListener('click', async () => {
     if (!canCreate()) return;
+    if (!(await confirmLeaveNewCustomer())) return;
     state.creating = true;
     state.selectedId = null;
     renderList();
@@ -2199,6 +2353,11 @@ async function boot() {
   wireAppModal();
   wirePdfPreview();
   wireEvents();
+  if (window.api.onNavigate) {
+    window.api.onNavigate((tab) => {
+      if (tab) switchTab(tab);
+    });
+  }
   if (window.installCrmUi) {
     window.installCrmUi({
       state,
@@ -2213,6 +2372,7 @@ async function boot() {
       showSelectedDetail,
       renderList,
       switchTab,
+      confirmLeaveNewCustomer,
       uiHooks,
     });
   }

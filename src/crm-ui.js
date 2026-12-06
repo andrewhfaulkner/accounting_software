@@ -1,5 +1,5 @@
 window.installCrmUi = function installCrmUi(app) {
-  const { state, $, escapeHtml, detailShell, money, today, notify, askConfirm, refreshList, showSelectedDetail, renderList, switchTab } = app;
+  const { state, $, escapeHtml, detailShell, money, today, notify, askConfirm, refreshList, showSelectedDetail, renderList, switchTab, confirmLeaveNewCustomer } = app;
 
   function isBoardTab() {
     return state.tab === 'pipeline' || state.tab === 'kanban';
@@ -706,6 +706,7 @@ window.installCrmUi = function installCrmUi(app) {
   window.crmActions = {
     async importCustomers() {
       try {
+        if (confirmLeaveNewCustomer && !(await confirmLeaveNewCustomer())) return;
         const result = await window.api.crm.importFile();
         if (!result || result.canceled) return;
         await notify(
@@ -718,6 +719,7 @@ window.installCrmUi = function installCrmUi(app) {
       }
     },
     async showDuplicates() {
+      if (confirmLeaveNewCustomer && !(await confirmLeaveNewCustomer())) return;
       state.creating = false;
       state.selectedId = 'duplicates';
       renderList();

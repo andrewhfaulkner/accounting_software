@@ -37,6 +37,15 @@ function rowsFrom(result) {
   });
 }
 
+function queryAll(sql, params = []) {
+  const stmt = db.prepare(sql);
+  if (params.length) stmt.bind(params);
+  const rows = [];
+  while (stmt.step()) rows.push(stmt.getAsObject());
+  stmt.free();
+  return rows;
+}
+
 function assertDb() {
   if (!db || !dbPath) throw new Error('Database is not initialized');
 }
@@ -451,6 +460,16 @@ function migrate() {
     );
   `);
 
+  db.run(`
+    CREATE TABLE IF NOT EXISTS linked_databases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      path TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      last_backup_at TEXT
+    );
+  `);
+
   ensureColumn('customer_contacts', 'source', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('customer_contacts', 'owner', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('customer_contacts', 'external_crm_id', "TEXT NOT NULL DEFAULT ''");
@@ -488,6 +507,89 @@ async function initDatabase(userDataPath) {
 
 function getDatabasePath() {
   return dbPath;
+}
+
+function sameFilePath(left, right) {
+  return path.resolve(String(left || '')).toLowerCase() === path.resolve(String(right || '')).toLowerCase();
+}
+
+function linkedDatabaseRow(id) {
+  return queryAll(
+    `SELECT id, name, path, created_at, last_backup_at FROM linked_databases WHERE id = ?`,
+    [Number(id)]
+  )[0] || null;
+}
+
+function listLinkedDatabases() {
+  assertDb();
+  return queryAll(
+    `SELECT id, name, path, created_at, last_backup_at FROM linked_databases ORDER BY name, id`
+  );
+}
+
+function linkDatabase({ name, path: filePath } = {}) {
+  assertDb();
+  const rawPath = String(filePath || '').trim();
+  if (!rawPath) throw new Error('Choose a database file');
+  const dest = path.resolve(rawPath);
+  if (dest === path.parse(dest).root) throw new Error('Choose a database file');
+  if (sameFilePath(dest, dbPath)) throw new Error('That file is the open books. Choose a different database.');
+  if (fs.existsSync(dest) && fs.statSync(dest).isDirectory()) throw new Error('Choose a database file, not a folder.');
+  const label = String(name || '').trim() || path.basename(dest);
+  const existing = queryAll(`SELECT id FROM linked_databases WHERE lower(path) = lower(?)`, [dest]);
+  if (existing.length) throw new Error('That database is already linked.');
+  db.run(`INSERT INTO linked_databases (name, path, created_at) VALUES (?, ?, datetime('now'))`, [label, dest]);
+  const id = lastId();
+  audit('linked_database', id, 'linked', dest);
+  persist();
+  return linkedDatabaseRow(id);
+}
+
+function unlinkDatabase(id) {
+  assertDb();
+  const link = linkedDatabaseRow(id);
+  if (!link) throw new Error('Linked database not found');
+  db.run(`DELETE FROM linked_databases WHERE id = ?`, [link.id]);
+  audit('linked_database', link.id, 'unlinked', link.path);
+  persist();
+  return { id: link.id, path: link.path };
+}
+
+function writeBooksCopy(dest) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const tempPath = path.join(path.dirname(dest), `.${path.basename(dest)}.${process.pid}.${Date.now()}.tmp`);
+  fs.copyFileSync(dbPath, tempPath);
+  try {
+    fs.copyFileSync(tempPath, dest);
+  } finally {
+    if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+  }
+}
+
+function backupLinkedDatabase(id) {
+  assertDb();
+  const link = linkedDatabaseRow(id);
+  if (!link) throw new Error('Linked database not found');
+  const dest = path.resolve(link.path);
+  if (sameFilePath(dest, dbPath)) throw new Error('That file is the open books. Choose a different database.');
+  const previous = link.last_backup_at || null;
+  db.run(`UPDATE linked_databases SET last_backup_at = datetime('now') WHERE id = ?`, [link.id]);
+  audit('linked_database', link.id, 'backed_up', dest);
+  persist();
+  try {
+    writeBooksCopy(dest);
+  } catch (error) {
+    db.run(`UPDATE linked_databases SET last_backup_at = ? WHERE id = ?`, [previous, link.id]);
+    persist();
+    throw error;
+  }
+  return linkedDatabaseRow(link.id);
+}
+
+function backupAllLinkedDatabases() {
+  const links = listLinkedDatabases();
+  if (!links.length) throw new Error('Link a database before backing up.');
+  return links.map((link) => backupLinkedDatabase(link.id));
 }
 
 function accountByCode(code) {
@@ -2531,6 +2633,11 @@ module.exports = {
   initDatabase,
   persist,
   getDatabasePath,
+  listLinkedDatabases,
+  linkDatabase,
+  unlinkDatabase,
+  backupLinkedDatabase,
+  backupAllLinkedDatabases,
   listAccounts,
   createAccount,
   updateAccount,
