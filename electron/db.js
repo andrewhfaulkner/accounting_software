@@ -16,6 +16,7 @@ const {
 let db = null;
 let dbPath = null;
 let crmApi = null;
+let workApi = null;
 
 function normalizeCustomerName(name) {
   return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -84,6 +85,7 @@ function seedChartOfAccounts() {
     ['1200', 'Inventory', 'asset', 'balance_sheet', null],
     ['2000', 'Accounts Payable', 'liability', 'balance_sheet', null],
     ['2100', 'Sales Tax Payable', 'liability', 'balance_sheet', null],
+    ['2300', 'Deferred Revenue', 'liability', 'balance_sheet', null],
     ['3000', 'Owner Equity', 'equity', 'balance_sheet', null],
     ['3100', 'Owner Draws', 'equity', 'balance_sheet', null],
     ['4000', 'Sales / Service Revenue', 'income', 'schedule_c_1', null],
@@ -464,6 +466,7 @@ function migrate() {
   // Legacy tables may exist from earlier builds; leave them but unused.
   seedChartOfAccounts();
   seedEntityProfile();
+  if (workApi) workApi.migrateSchema();
   persist();
 }
 
@@ -1033,6 +1036,18 @@ function deleteCustomer(id) {
   db.run(`UPDATE quotes SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE customer_id=? AND deleted_at IS NULL`, [
     Number(id),
   ]);
+  db.run(
+    `UPDATE engagements SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE customer_id=? AND deleted_at IS NULL`,
+    [Number(id)]
+  );
+  db.run(
+    `UPDATE engagement_tasks SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE customer_id=? AND deleted_at IS NULL`,
+    [Number(id)]
+  );
+  db.run(
+    `UPDATE time_entries SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE customer_id=? AND deleted_at IS NULL`,
+    [Number(id)]
+  );
   audit('customer', id, 'deleted');
   persist();
   return { ok: true };
@@ -1456,6 +1471,19 @@ function postInvoicePayment(invoice) {
   });
 }
 
+function postIssuedInvoice(invoice, status) {
+  if (!invoice || invoice.journal_entry_id) return getInvoice(invoice?.id);
+  if (status !== 'sent' && status !== 'paid') return invoice;
+  if (Number(invoice.suppress_journal) === 1) return invoice;
+  if (Number(invoice.defer_on_post) === 1 && workApi) {
+    workApi.postDeferredInvoice(invoice);
+    return getInvoice(invoice.id);
+  }
+  const entry = postInvoiceJournal(invoice);
+  db.run(`UPDATE invoices SET journal_entry_id=? WHERE id=?`, [entry.id, invoice.id]);
+  return getInvoice(invoice.id);
+}
+
 function createInvoice(payload) {
   assertDb();
   const status = String(payload.status || 'draft').toLowerCase();
@@ -1525,14 +1553,13 @@ function createInvoice(payload) {
   replaceInvoiceItems(id, items);
   let invoice = getInvoice(id);
 
-  if (status === 'sent' || status === 'paid') {
-    const entry = postInvoiceJournal(invoice);
-    db.run(`UPDATE invoices SET journal_entry_id=? WHERE id=?`, [entry.id, id]);
-  }
+  if (status === 'sent' || status === 'paid') postIssuedInvoice(invoice, status);
   if (status === 'paid') {
     invoice = getInvoice(id);
-    const pay = postInvoicePayment(invoice);
-    db.run(`UPDATE invoices SET payment_journal_entry_id=? WHERE id=?`, [pay.id, id]);
+    if (!invoice.payment_journal_entry_id && !Number(invoice.suppress_journal)) {
+      const pay = postInvoicePayment(invoice);
+      db.run(`UPDATE invoices SET payment_journal_entry_id=? WHERE id=?`, [pay.id, id]);
+    }
   }
 
   audit('invoice', id, 'created', status);
@@ -1677,14 +1704,13 @@ function updateInvoice(id, payload) {
   replaceInvoiceItems(Number(id), items);
   let invoice = getInvoice(id);
 
-  if ((status === 'sent' || status === 'paid') && !invoice.journal_entry_id) {
-    const entry = postInvoiceJournal(invoice);
-    db.run(`UPDATE invoices SET journal_entry_id=? WHERE id=?`, [entry.id, id]);
-  }
-  if (status === 'paid' && !invoice.payment_journal_entry_id) {
+  if ((status === 'sent' || status === 'paid') && !invoice.journal_entry_id) postIssuedInvoice(invoice, status);
+  if (status === 'paid') {
     invoice = getInvoice(id);
-    const pay = postInvoicePayment(invoice);
-    db.run(`UPDATE invoices SET payment_journal_entry_id=? WHERE id=?`, [pay.id, id]);
+    if (!invoice.payment_journal_entry_id && !Number(invoice.suppress_journal)) {
+      const pay = postInvoicePayment(invoice);
+      db.run(`UPDATE invoices SET payment_journal_entry_id=? WHERE id=?`, [pay.id, id]);
+    }
   }
 
   audit('invoice', id, 'updated', status);
@@ -1779,15 +1805,33 @@ function expenseLinks(payload, existing = {}) {
   return { customer_id, deal_id };
 }
 
+function workExpenseFields(payload, existing = {}) {
+  const engagement_id =
+    payload.engagement_id !== undefined
+      ? Number(payload.engagement_id) || null
+      : existing.engagement_id
+        ? Number(existing.engagement_id)
+        : null;
+  const pass_through =
+    payload.pass_through !== undefined ? (payload.pass_through ? 1 : 0) : Number(existing.pass_through) ? 1 : 0;
+  const markup_percent =
+    payload.markup_percent !== undefined ? money(payload.markup_percent) : money(existing.markup_percent || 0);
+  if (markup_percent < 0) throw new Error('Markup cannot be negative');
+  if (engagement_id && workApi) workApi.assertEngagement(engagement_id, payload.customer_id !== undefined ? Number(payload.customer_id) || null : existing.customer_id);
+  return { engagement_id, pass_through, markup_percent };
+}
+
 function createExpense(payload) {
   assertDb();
   const amount = money(payload.amount);
   if (!(amount > 0)) throw new Error('Amount must be positive');
   const account_id = payload.account_id ? Number(payload.account_id) : accountByCode('6900')?.id;
   const links = expenseLinks(payload);
+  const work = workExpenseFields(payload);
   db.run(
-    `INSERT INTO expenses (amount, date, account_id, vendor_id, category, notes, customer_id, deal_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+    `INSERT INTO expenses
+      (amount, date, account_id, vendor_id, category, notes, customer_id, deal_id, engagement_id, pass_through, markup_percent, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
     [
       amount,
       payload.date || today(),
@@ -1797,6 +1841,9 @@ function createExpense(payload) {
       String(payload.notes || '').trim(),
       links.customer_id,
       links.deal_id,
+      work.engagement_id,
+      work.pass_through,
+      work.markup_percent,
     ]
   );
   const id = lastId();
@@ -1813,6 +1860,7 @@ function updateExpense(id, payload) {
   const existing = getExpense(id);
   if (!existing) throw new Error('Expense not found');
   const links = expenseLinks(payload, existing);
+  const work = workExpenseFields(payload, existing);
   const nextAmount = money(payload.amount ?? existing.amount);
   const nextDate = payload.date || existing.date;
   const nextAccount = payload.account_id ? Number(payload.account_id) : existing.account_id;
@@ -1830,8 +1878,22 @@ function updateExpense(id, payload) {
     throw new Error('Posted expenses cannot change amount or accounts. Customer and deal links can still be updated.');
   }
   db.run(
-    `UPDATE expenses SET amount=?, date=?, account_id=?, vendor_id=?, category=?, notes=?, customer_id=?, deal_id=?, updated_at=datetime('now') WHERE id=?`,
-    [nextAmount, nextDate, nextAccount, nextVendor, nextCategory, nextNotes, links.customer_id, links.deal_id, Number(id)]
+    `UPDATE expenses SET amount=?, date=?, account_id=?, vendor_id=?, category=?, notes=?, customer_id=?, deal_id=?,
+      engagement_id=?, pass_through=?, markup_percent=?, updated_at=datetime('now') WHERE id=?`,
+    [
+      nextAmount,
+      nextDate,
+      nextAccount,
+      nextVendor,
+      nextCategory,
+      nextNotes,
+      links.customer_id,
+      links.deal_id,
+      work.engagement_id,
+      work.pass_through,
+      work.markup_percent,
+      Number(id),
+    ]
   );
   audit('expense', id, 'updated');
   persist();
@@ -2520,6 +2582,35 @@ module.exports = {
   matchCustomer: (...args) => crmApi.matchCustomer(...args),
   findDuplicateCustomers: (...args) => crmApi.findDuplicateCustomers(...args),
   importCustomers: (...args) => crmApi.importCustomers(...args),
+  listMembers: (...args) => workApi.listMembers(...args),
+  getMember: (...args) => workApi.getMember(...args),
+  createMember: (...args) => workApi.createMember(...args),
+  updateMember: (...args) => workApi.updateMember(...args),
+  deleteMember: (...args) => workApi.deleteMember(...args),
+  listEngagements: (...args) => workApi.listEngagements(...args),
+  getEngagement: (...args) => workApi.getEngagement(...args),
+  createEngagement: (...args) => workApi.createEngagement(...args),
+  updateEngagement: (...args) => workApi.updateEngagement(...args),
+  deleteEngagement: (...args) => workApi.deleteEngagement(...args),
+  listTasks: (...args) => workApi.listTasks(...args),
+  createTask: (...args) => workApi.createTask(...args),
+  updateTask: (...args) => workApi.updateTask(...args),
+  deleteTask: (...args) => workApi.deleteTask(...args),
+  listTime: (...args) => workApi.listTime(...args),
+  getTime: (...args) => workApi.getTime(...args),
+  createTime: (...args) => workApi.createTime(...args),
+  updateTime: (...args) => workApi.updateTime(...args),
+  approveTime: (...args) => workApi.approveTime(...args),
+  deleteTime: (...args) => workApi.deleteTime(...args),
+  startTimer: (...args) => workApi.startTimer(...args),
+  stopTimer: (...args) => workApi.stopTimer(...args),
+  runningTimer: (...args) => workApi.runningTimer(...args),
+  recordRetainerReceipt: (...args) => workApi.recordRetainerReceipt(...args),
+  recognizeRetainer: (...args) => workApi.recognizeRetainer(...args),
+  recordPassThrough: (...args) => workApi.recordPassThrough(...args),
+  draftWorkInvoice: (...args) => workApi.draftWorkInvoice(...args),
+  customerWork: (...args) => workApi.customerWork(...args),
+  workProfitability: (...args) => workApi.profitability(...args),
 };
 
 crmApi = require('./crm').createCrm({
@@ -2539,3 +2630,21 @@ crmApi = require('./crm').createCrm({
   createInvoice,
   getInvoice,
 });
+
+workApi = require('./client-work').createClientWork({
+  getDb: () => db,
+  rowsFrom,
+  assertDb,
+  persist,
+  lastId,
+  money,
+  today,
+  audit,
+  getCustomer,
+  createInvoice,
+  getInvoice,
+  createExpense,
+  createJournalEntry,
+  accountByCode,
+});
+crmApi.setDealWonHook((source) => workApi.ensureFromWonSource(source));

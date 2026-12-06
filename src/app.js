@@ -22,7 +22,8 @@ const state = {
   deals: [],
   stages: [],
   pendingStage: '',
-  subs: { dashboard: 'dashboard', company: 'company', tax: 'reports' },
+  subs: { dashboard: 'dashboard', company: 'company', tax: 'reports', work: 'work' },
+  workCustomerId: null,
 };
 
 const uiHooks = {
@@ -342,6 +343,9 @@ function newLabel() {
       pipeline: 'New deal',
       kanban: 'New deal',
       products: 'New product',
+      work: 'New engagement',
+      'work-time': 'Log time',
+      'work-team': 'New teammate',
       vendors: 'New vendor',
       invoices: 'New invoice',
       expenses: 'New expense',
@@ -351,7 +355,7 @@ function newLabel() {
 }
 
 function canCreate() {
-  return ['accounts', 'customers', 'pipeline', 'kanban', 'products', 'vendors', 'invoices', 'expenses', 'ledger'].includes(state.tab);
+  return ['accounts', 'customers', 'pipeline', 'kanban', 'products', 'vendors', 'invoices', 'expenses', 'ledger', 'work', 'work-time', 'work-team'].includes(state.tab);
 }
 
 async function exportExcelWorkbook() {
@@ -372,6 +376,23 @@ function renderToolbar() {
     root.innerHTML = `<button type="button" class="btn ghost" id="btn-refresh-panel">Refresh</button>`;
     $('btn-refresh-panel').addEventListener('click', async () => {
       await loadCompanyProfile();
+      await showSelectedDetail();
+    });
+    return;
+  }
+  if (state.tab === 'work-profit') {
+    root.innerHTML = `
+      <label class="muted">Year <input id="filter-year" type="number" min="2020" max="2100" value="${state.year}" style="width:110px" /></label>
+      <button type="button" class="btn ghost" id="btn-refresh-panel">Refresh</button>`;
+    $('filter-year').addEventListener('change', async (e) => {
+      state.year = Number(e.target.value) || state.year;
+      state.workProfit = null;
+      await refreshList();
+      await showSelectedDetail();
+    });
+    $('btn-refresh-panel').addEventListener('click', async () => {
+      state.workProfit = null;
+      await refreshList();
       await showSelectedDetail();
     });
     return;
@@ -826,6 +847,7 @@ function renderCustomerDetail(row) {
     <div class="customer-subtabs" role="tablist" aria-label="Customer">
       <button type="button" class="subtab active" data-customer-pane="basic">Basic information</button>
       <button type="button" class="subtab" data-customer-pane="notes">Notes & interactions</button>
+      <button type="button" class="subtab" data-customer-pane="work">Client work</button>
     </div>
     <div id="customer-pane-basic">
     <div class="field-grid">
@@ -879,6 +901,7 @@ function renderCustomerDetail(row) {
       </div>
       <button type="button" class="btn ghost" id="c-act-save">Add New Note</button>
     </div>
+    <div id="customer-pane-work" class="hidden"></div>
     <div id="customer-work" class="customer-work">
       <h3 class="section-title">Work log</h3>
       <div id="work-log-list" class="activity-list"></div>
@@ -1014,7 +1037,9 @@ function renderCustomerDetail(row) {
     });
     $('customer-pane-basic').classList.toggle('hidden', name !== 'basic');
     $('customer-pane-notes').classList.toggle('hidden', name !== 'notes');
+    $('customer-pane-work').classList.toggle('hidden', name !== 'work');
     if (name === 'notes') $('c-act-subject')?.focus();
+    if (name === 'work' && window.clientWorkUi) window.clientWorkUi.mountCustomer(row);
   }
   document.querySelectorAll('[data-customer-pane]').forEach((button) => {
     button.addEventListener('click', () => showCustomerPane(button.dataset.customerPane));
@@ -1956,6 +1981,16 @@ async function refreshList({ keepSelection = false } = {}) {
     state.products = await window.api.crm.products.list(state.tab === 'products' ? { search: state.search } : {});
     state.deals = await window.api.crm.deals.list(state.tab === 'pipeline' || state.tab === 'kanban' ? { search: state.search } : {});
   }
+  if (window.api.clientWork) {
+    state.engagements = await window.api.clientWork.engagements.list({
+      search: state.tab === 'work' ? state.search : '',
+    });
+    state.members = await window.api.clientWork.members.list();
+    state.timeEntries = await window.api.clientWork.time.list({
+      search: state.tab === 'work-time' ? state.search : '',
+    });
+    if (state.tab === 'work-profit') state.workProfit = await window.api.clientWork.profitability(state.year);
+  }
   if (state.tab === 'dashboard') state.dashboard = await window.api.dashboard(state.year);
   if (state.tab === 'compliance' || state.tab === 'salestax') {
     state.tax = await window.api.tax.get(state.year);
@@ -1982,12 +2017,19 @@ const SECTION_SUBS = {
     ['salestax', 'Sales tax'],
     ['compliance', 'Compliance'],
   ],
+  work: [
+    ['work', 'Engagements'],
+    ['work-time', 'Time'],
+    ['work-team', 'Team'],
+    ['work-profit', 'Profit'],
+  ],
 };
 
 function activeSection() {
   if (state.tab === 'kanban' || state.tab === 'dashboard') return 'dashboard';
   if (state.tab === 'company' || state.tab === 'accounts' || state.tab === 'products') return 'company';
   if (state.tab === 'reports' || state.tab === 'salestax' || state.tab === 'compliance') return 'tax';
+  if (state.tab === 'work' || state.tab === 'work-time' || state.tab === 'work-team' || state.tab === 'work-profit') return 'work';
   return state.tab;
 }
 
@@ -2019,7 +2061,7 @@ function renderSubnav() {
 }
 
 async function switchSection(section) {
-  const fallback = { dashboard: 'dashboard', company: 'company', tax: 'reports' }[section];
+  const fallback = { dashboard: 'dashboard', company: 'company', tax: 'reports', work: 'work' }[section];
   await switchTab(state.subs[section] || fallback);
 }
 
@@ -2028,6 +2070,7 @@ async function switchTab(tab) {
   state.creating = false;
   state.selectedId = null;
   state.search = '';
+  state.workCustomerId = null;
   const section = activeSection();
   if (SECTION_SUBS[section]) state.subs[section] = tab;
   document.querySelectorAll('.tab').forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === section));
@@ -2055,7 +2098,7 @@ function wireEvents() {
   document.querySelectorAll('.tab').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.tab;
-      if (id === 'dashboard' || id === 'company' || id === 'tax') return switchSection(id);
+      if (id === 'dashboard' || id === 'company' || id === 'tax' || id === 'work') return switchSection(id);
       return switchTab(id);
     });
   });
@@ -2067,6 +2110,15 @@ function wireEvents() {
     renderList();
     await showSelectedDetail();
   });
+}
+
+async function focusTab(tab, id, { creating = false, workCustomerId = null } = {}) {
+  await switchTab(tab);
+  state.creating = creating;
+  state.selectedId = id;
+  state.workCustomerId = workCustomerId;
+  renderList();
+  await showSelectedDetail();
 }
 
 async function boot() {
@@ -2087,6 +2139,24 @@ async function boot() {
       showSelectedDetail,
       renderList,
       switchTab,
+      uiHooks,
+    });
+  }
+  if (window.installClientWorkUi) {
+    window.installClientWorkUi({
+      state,
+      $,
+      escapeHtml,
+      detailShell,
+      money,
+      today,
+      notify,
+      askConfirm,
+      refreshList,
+      showSelectedDetail,
+      renderList,
+      switchTab,
+      focusTab,
       uiHooks,
     });
   }
