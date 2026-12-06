@@ -507,6 +507,60 @@ function showCompanySetup(company) {
   saveBtn.addEventListener('click', onSave);
 }
 
+function invoiceStatusBar(status) {
+  const current = status || 'draft';
+  const steps = [
+    ['draft', 'Draft'],
+    ['sent', 'Sent'],
+    ['paid', 'Paid'],
+  ];
+  return `<div class="status-bar" role="group" aria-label="Invoice status">
+    ${steps
+      .map(
+        ([id, label]) =>
+          `<button type="button" class="status-step ${id}${id === current ? ' current' : ''}" data-status="${id}" aria-pressed="${id === current ? 'true' : 'false'}">${label}</button>`
+      )
+      .join('')}
+  </div>
+  <input type="hidden" id="d-status" value="${escapeHtml(current)}" />`;
+}
+
+function invoiceKanbanHtml() {
+  const columns = [
+    ['draft', 'Draft'],
+    ['sent', 'Sent'],
+    ['paid', 'Paid'],
+  ];
+  const invoices = state.invoices || [];
+  const cols = columns
+    .map(([id, label]) => {
+      const cards = invoices.filter((invoice) => invoice.status === id);
+      const total = cards.reduce((sum, invoice) => sum + Number(invoice.total || 0), 0);
+      const body =
+        cards
+          .map(
+            (invoice) => `<button type="button" class="invoice-card" data-invoice="${invoice.id}">
+              <strong>${escapeHtml(invoice.invoice_number || `#${invoice.id}`)}</strong>
+              <div class="meta">${escapeHtml(invoice.customer_name || 'No customer')}</div>
+              <div class="meta">${escapeHtml(invoice.issue_date || '')} · ${money.format(invoice.total || 0)}</div>
+            </button>`
+          )
+          .join('') || '<p class="muted">No invoices</p>';
+      return `<div class="invoice-board-col ${id}">
+        <h3>${label} <span class="muted">${cards.length} · ${money.format(total)}</span></h3>
+        ${body}
+      </div>`;
+    })
+    .join('');
+  const voided = invoices.filter((invoice) => invoice.status === 'void').length;
+  const voidNote = voided
+    ? `<p class="muted">${voided} void invoice${voided === 1 ? '' : 's'} stay off this board.</p>`
+    : '';
+  return `<h3 class="section-title">Invoices</h3>
+    <div class="invoice-board">${cols}</div>
+    ${voidNote}`;
+}
+
 function barChart(title, months, key, className) {
   const max = Math.max(1, ...months.map((month) => Math.abs(Number(month[key]) || 0)));
   const cols = months
@@ -520,6 +574,14 @@ function barChart(title, months, key, className) {
     })
     .join('');
   return `<div class="chart"><h3 class="section-title">${escapeHtml(title)}</h3><div class="chart-bars">${cols}</div></div>`;
+}
+
+async function openInvoiceFromBoard(id) {
+  await switchTab('invoices');
+  state.creating = false;
+  state.selectedId = Number(id);
+  await showSelectedDetail();
+  renderList();
 }
 
 async function renderDashboard() {
@@ -558,6 +620,7 @@ async function renderDashboard() {
           ${d.crm.overdueTaskCount ? `<div class="alert-banner warn">${d.crm.overdueTaskCount} overdue CRM follow-up${d.crm.overdueTaskCount === 1 ? '' : 's'}.</div>` : ''}`
         : ''
     }
+    ${invoiceKanbanHtml()}
     <h3 class="section-title">Upcoming compliance</h3>
     <div class="line-items">
       ${(d.upcomingCompliance || [])
@@ -568,6 +631,10 @@ async function renderDashboard() {
     </div>
     <p class="muted" style="margin-top:16px">Double-entry foundation with Texas tax-accounting helpers. Bank feeds / OCR / full payroll are out of scope for this local build.</p>`
   );
+  $('detail-root').querySelector('.detail-card')?.classList.add('dashboard-wide');
+  $('detail-root').querySelectorAll('.invoice-card').forEach((card) => {
+    card.addEventListener('click', () => openInvoiceFromBoard(card.dataset.invoice));
+  });
   $('graph-year').addEventListener('change', async (event) => {
     state.year = Number(event.target.value) || state.year;
     state.dashboard = await window.api.dashboard(state.year);
@@ -1173,14 +1240,15 @@ function renderInvoiceDetail(invoice) {
     `${isNew ? '' : '<button type="button" class="btn ghost" id="detail-pdf">PDF</button><button type="button" class="btn danger" id="detail-delete">Delete</button>'}
      ${locked && invoice.status === 'sent' ? '<button type="button" class="btn primary" id="detail-paid">Mark paid</button>' : ''}
      ${locked ? '' : '<button type="button" class="btn primary" id="detail-save">Save</button>'}`,
-    `<div class="field-grid">
+    `<div class="invoice-status-field">
+      <span>Status</span>
+      ${invoiceStatusBar(invoice?.status || 'draft')}
+    </div>
+    <div class="field-grid">
       <label class="field">Customer
         <select id="d-customer" ${locked ? 'disabled' : ''}><option value="">Select…</option>
           ${customers.map((c)=>`<option value="${c.id}" ${String(invoice?.customer_id)===String(c.id)?'selected':''}>${escapeHtml(c.name)}</option>`).join('')}
         </select>
-      </label>
-      <label class="field">Status
-        <select id="d-status" ${locked ? 'disabled' : ''}>${['draft','sent','paid'].map((s)=>`<option value="${s}" ${ (invoice?.status||'draft')===s?'selected':''}>${s}</option>`).join('')}</select>
       </label>
       <label class="field">Issue date<input id="d-date" type="date" ${locked ? 'disabled' : ''} value="${escapeHtml(invoice?.issue_date || today())}" /></label>
       <label class="field">Due date<input id="d-due" type="date" ${locked ? 'disabled' : ''} value="${escapeHtml(invoice?.due_date || '')}" /></label>
@@ -1257,6 +1325,70 @@ function renderInvoiceDetail(invoice) {
     const exemptNote = customer?.tax_exempt ? 'Tax-exempt customer. ' : '';
     $('d-totals').textContent = `${exemptNote}Subtotal ${money.format(totals.subtotal)} · Discount ${money.format(totals.disc)} · Taxable ${money.format(totals.taxableBase)} · Texas sales tax ${money.format(totals.tax)} · Total ${money.format(totals.total)}`;
   }
+  function invoicePayload(status) {
+    return {
+      customer_id: Number($('d-customer').value) || null,
+      status: status || $('d-status').value,
+      issue_date: $('d-date').value,
+      due_date: $('d-due').value || null,
+      service_date: $('d-service').value || '',
+      po_number: $('d-po').value.trim(),
+      payment_terms: $('d-terms').value.trim(),
+      discount_amount: Number($('d-discount').value || 0),
+      exemption_note: $('d-exempt').value.trim(),
+      late_fee_terms: $('d-late').value.trim(),
+      notes: $('d-notes').value.trim(),
+      taxable: $('d-taxable').checked,
+      sales_tax_rate: Number($('d-taxrate').value || 0),
+      items: readLines()
+        .filter((line) => line.description)
+        .map((line) => ({ ...line, product_id: Number(line.product_id) || null })),
+    };
+  }
+  function paintInvoiceStatus(status) {
+    const input = $('d-status');
+    if (input) input.value = status;
+    $('detail-root').querySelectorAll('.status-step').forEach((btn) => {
+      const on = btn.dataset.status === status;
+      btn.classList.toggle('current', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  let statusSaveInFlight = false;
+  async function saveInvoiceStatus(nextStatus) {
+    const previous = $('d-status')?.value || invoice?.status || 'draft';
+    if (!nextStatus || nextStatus === previous || statusSaveInFlight) return;
+    statusSaveInFlight = true;
+    paintInvoiceStatus(nextStatus);
+    const payload = invoicePayload(nextStatus);
+    if (!payload.customer_id) {
+      paintInvoiceStatus(previous);
+      statusSaveInFlight = false;
+      return notify('Select a customer.');
+    }
+    if (!payload.items.length) {
+      paintInvoiceStatus(previous);
+      statusSaveInFlight = false;
+      return notify('Add at least one line item.');
+    }
+    try {
+      const saved = isNew
+        ? await window.api.invoices.create(payload)
+        : await window.api.invoices.update(invoice.id, payload);
+      state.creating = false;
+      state.selectedId = saved.id;
+      await refreshList({ keepSelection: true });
+      await showSelectedDetail();
+    } catch (error) {
+      paintInvoiceStatus(previous);
+      await notify(error.message);
+    } finally {
+      statusSaveInFlight = false;
+    }
+  }
+  $('detail-root').querySelectorAll('.status-step').forEach((btn) => {
+    btn.addEventListener('click', () => saveInvoiceStatus(btn.dataset.status));
+  });
   renderLines();
   if (!locked) {
     linesRoot.addEventListener('input', () => {
@@ -1310,24 +1442,7 @@ function renderInvoiceDetail(invoice) {
 
     $('detail-save').addEventListener('click', async () => {
       try {
-        const payload = {
-          customer_id: Number($('d-customer').value) || null,
-          status: $('d-status').value,
-          issue_date: $('d-date').value,
-          due_date: $('d-due').value || null,
-          service_date: $('d-service').value || '',
-          po_number: $('d-po').value.trim(),
-          payment_terms: $('d-terms').value.trim(),
-          discount_amount: Number($('d-discount').value || 0),
-          exemption_note: $('d-exempt').value.trim(),
-          late_fee_terms: $('d-late').value.trim(),
-          notes: $('d-notes').value.trim(),
-          taxable: $('d-taxable').checked,
-          sales_tax_rate: Number($('d-taxrate').value || 0),
-          items: readLines()
-            .filter((line) => line.description)
-            .map((line) => ({ ...line, product_id: Number(line.product_id) || null })),
-        };
+        const payload = invoicePayload();
         if (!payload.customer_id) return notify('Select a customer.');
         if (!payload.items.length) return notify('Add at least one line item.');
         const saved = isNew
