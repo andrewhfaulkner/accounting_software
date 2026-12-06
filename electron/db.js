@@ -117,7 +117,9 @@ function columnNames(table) {
 function ensureColumn(table, column, ddlType) {
   if (!columnNames(table).includes(column)) {
     db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddlType}`);
+    return true;
   }
+  return false;
 }
 
 function seedEntityProfile() {
@@ -337,10 +339,37 @@ function migrate() {
   ensureColumn('invoices', 'payment_terms', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('invoices', 'deal_id', 'INTEGER');
   ensureColumn('invoices', 'quote_id', 'INTEGER');
+  ensureColumn('invoices', 'discount_amount', 'REAL NOT NULL DEFAULT 0');
+  const addedTaxableSubtotal = ensureColumn('invoices', 'taxable_subtotal', 'REAL NOT NULL DEFAULT 0');
+  const addedNontaxableSubtotal = ensureColumn('invoices', 'nontaxable_subtotal', 'REAL NOT NULL DEFAULT 0');
+  ensureColumn('invoices', 'exemption_note', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('invoices', 'late_fee_terms', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('invoices', 'service_date', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('invoice_items', 'product_id', 'INTEGER');
-  ensureColumn('invoice_items', 'taxable', 'INTEGER');
+  ensureColumn('invoice_items', 'taxable', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn('expenses', 'customer_id', 'INTEGER');
   ensureColumn('expenses', 'deal_id', 'INTEGER');
+  if (addedTaxableSubtotal) {
+    db.run(`UPDATE invoices SET taxable_subtotal = CASE WHEN taxable = 1 THEN subtotal ELSE 0 END`);
+  }
+  if (addedNontaxableSubtotal) {
+    db.run(`UPDATE invoices SET nontaxable_subtotal = CASE WHEN taxable = 1 THEN 0 ELSE subtotal END`);
+  }
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS invoice_documents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      invoice_id INTEGER NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'preview',
+      file_name TEXT NOT NULL,
+      sha256 TEXT NOT NULL,
+      byte_length INTEGER NOT NULL DEFAULT 0,
+      journal_entry_id INTEGER,
+      render_json TEXT NOT NULL DEFAULT '',
+      generated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (invoice_id) REFERENCES invoices(id)
+    );
+  `);
 
   db.run(`
     CREATE TABLE IF NOT EXISTS customer_contacts (
@@ -1087,8 +1116,91 @@ function vendorPayTotals(year) {
   }));
 }
 
-function formatInvoiceNumber(id) {
-  return `INV-${String(id).padStart(5, '0')}`;
+function formatInvoiceNumber(invoiceOrId, issueDate) {
+  const id = invoiceOrId && typeof invoiceOrId === 'object' ? invoiceOrId.id : invoiceOrId;
+  const date = invoiceOrId && typeof invoiceOrId === 'object' ? invoiceOrId.issue_date : issueDate;
+  const year = /^\d{4}/.test(String(date || '')) ? String(date).slice(0, 4) : String(currentYear());
+  return `INV-${year}-${String(Number(id) || 0).padStart(4, '0')}`;
+}
+
+function lineExtension(item) {
+  return money(Number(item?.quantity) * Number(item?.unit_price));
+}
+
+function itemIsTaxable(item) {
+  if (item == null) return true;
+  if (item.taxable === false || item.taxable === 0 || item.taxable === '0') return false;
+  return true;
+}
+
+function addDaysIso(iso, days) {
+  const [y, m, d] = String(iso || '').split('-').map(Number);
+  const date = new Date(y, (m || 1) - 1, d || 1);
+  if (Number.isNaN(date.getTime())) return String(iso || today());
+  date.setDate(date.getDate() + Number(days || 0));
+  const yy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+function dueDateFromTerms(issueDate, terms) {
+  const issue = String(issueDate || today()).slice(0, 10);
+  const text = String(terms || '').toLowerCase();
+  if (/due on receipt|due upon receipt|upon receipt|\bcod\b/.test(text)) return issue;
+  const net = text.match(/net\s*(\d+)/);
+  if (net) return addDaysIso(issue, Number(net[1]));
+  return addDaysIso(issue, 30);
+}
+
+function resolveDueDate(issueDate, dueDate, terms) {
+  const explicit = String(dueDate || '').trim();
+  if (explicit) return explicit.slice(0, 10);
+  return dueDateFromTerms(issueDate, terms);
+}
+
+function summarizeInvoice(inv) {
+  return {
+    ...inv,
+    taxable: Number(inv.taxable) === 1,
+    discount_amount: money(inv.discount_amount || 0),
+    taxable_subtotal: money(inv.taxable_subtotal || 0),
+    nontaxable_subtotal: money(inv.nontaxable_subtotal || 0),
+    po_number: inv.po_number || '',
+    payment_terms: inv.payment_terms || '',
+    exemption_note: inv.exemption_note || '',
+    late_fee_terms: inv.late_fee_terms || '',
+    service_date: inv.service_date || '',
+    invoice_number: formatInvoiceNumber(inv),
+  };
+}
+
+const INVOICE_DOC_PUBLIC =
+  'id, invoice_id, kind, file_name, sha256, byte_length, journal_entry_id, generated_at';
+
+function issuedInvoiceDocument(invoiceId) {
+  return (
+    rowsFrom(
+      db.exec(
+        `SELECT ${INVOICE_DOC_PUBLIC} FROM invoice_documents
+         WHERE invoice_id = ${Number(invoiceId)} AND kind = 'issued'
+         ORDER BY id ASC LIMIT 1`
+      )
+    )[0] || null
+  );
+}
+
+function latestInvoiceDocument(invoiceId, kind) {
+  const kindSql = kind ? ` AND kind = '${String(kind).replace(/'/g, '')}'` : '';
+  return (
+    rowsFrom(
+      db.exec(
+        `SELECT ${INVOICE_DOC_PUBLIC} FROM invoice_documents
+         WHERE invoice_id = ${Number(invoiceId)}${kindSql}
+         ORDER BY id DESC LIMIT 1`
+      )
+    )[0] || null
+  );
 }
 
 function getInvoice(id) {
@@ -1101,9 +1213,13 @@ function getInvoice(id) {
     db.exec(`SELECT * FROM invoice_items WHERE invoice_id = ${Number(id)} ORDER BY id`)
   ).map((item) => ({
     ...item,
-    taxable: item.taxable == null ? null : Number(item.taxable) === 1,
+    taxable: Number(item.taxable) !== 0,
+    line_total: lineExtension(item),
   }));
-  invoice.taxable = Number(invoice.taxable) === 1;
+  Object.assign(invoice, summarizeInvoice(invoice));
+  if (invoice.customer_id) invoice.customer = getCustomer(invoice.customer_id);
+  invoice.issued_pdf = issuedInvoiceDocument(invoice.id);
+  invoice.latest_pdf = invoice.issued_pdf || latestInvoiceDocument(invoice.id);
   if (invoice.deal_id) {
     invoice.deal =
       rowsFrom(
@@ -1114,12 +1230,6 @@ function getInvoice(id) {
   } else {
     invoice.deal = null;
   }
-  invoice.po_number = invoice.po_number || '';
-  invoice.payment_terms = invoice.payment_terms || '';
-  invoice.invoice_number = formatInvoiceNumber(invoice.id);
-  if (invoice.customer_id) {
-    invoice.customer = getCustomer(invoice.customer_id);
-  }
   return invoice;
 }
 
@@ -1128,17 +1238,22 @@ function listInvoices({ status = '', search = '' } = {}) {
   let sql = `SELECT * FROM invoices WHERE deleted_at IS NULL`;
   if (status) sql += ` AND status = '${String(status).replace(/'/g, '')}'`;
   if (search) {
-    const q = String(search).replace(/'/g, "''").toLowerCase();
-    sql += ` AND (lower(customer_name) LIKE '%${q}%' OR lower(notes) LIKE '%${q}%')`;
+    const raw = String(search).trim();
+    const invMatch = raw.match(/^inv-\d{4}-(\d+)$/i);
+    if (invMatch) {
+      sql += ` AND id = ${Number(invMatch[1])}`;
+    } else {
+      const q = raw.replace(/'/g, "''").toLowerCase();
+      sql += ` AND (lower(customer_name) LIKE '%${q}%' OR lower(notes) LIKE '%${q}%' OR lower(po_number) LIKE '%${q}%')`;
+    }
   }
   sql += ` ORDER BY issue_date DESC, id DESC`;
-  return rowsFrom(db.exec(sql)).map((inv) => ({ ...inv, taxable: Number(inv.taxable) === 1 }));
+  return rowsFrom(db.exec(sql)).map(summarizeInvoice);
 }
 
 function replaceInvoiceItems(invoiceId, items) {
   db.run(`DELETE FROM invoice_items WHERE invoice_id = ?`, [invoiceId]);
   (items || []).forEach((item) => {
-    const taxable = item.taxable == null || item.taxable === '' ? null : item.taxable ? 1 : 0;
     db.run(
       `INSERT INTO invoice_items (invoice_id, description, quantity, unit_price, product_id, taxable)
        VALUES (?, ?, ?, ?, ?, ?)`,
@@ -1148,42 +1263,94 @@ function replaceInvoiceItems(invoiceId, items) {
         Number(item.quantity) || 0,
         Number(item.unit_price) || 0,
         item.product_id ? Number(item.product_id) : null,
-        taxable,
+        itemIsTaxable(item) ? 1 : 0,
       ]
     );
   });
 }
 
-function lineTaxFlag(item) {
-  if (!item || item.taxable == null || item.taxable === '') return null;
-  return item.taxable === true || item.taxable === 1 || item.taxable === '1';
-}
-
-function computeInvoiceTotals(items, taxable, rate) {
-  const list = items || [];
-  const subtotal = money(list.reduce((s, item) => s + Number(item.quantity || 0) * Number(item.unit_price || 0), 0));
-  const flags = list.map(lineTaxFlag);
-  const lineMode = flags.some((flag) => flag != null);
-  const taxableBase = money(
-    list.reduce((sum, item, index) => {
-      const taxed = lineMode ? flags[index] === true : !!taxable;
-      return sum + (taxed ? Number(item.quantity || 0) * Number(item.unit_price || 0) : 0);
-    }, 0)
-  );
-  const sales_tax_rate = taxableBase > 0 ? Math.round((Number(rate) || 0) * 10000) / 10000 : 0;
-  const sales_tax_amount = taxableBase > 0 ? money(taxableBase * sales_tax_rate) : 0;
+function computeInvoiceTotals(items, taxable, rate, discountAmount) {
+  const rows = items || [];
+  const subtotal = money(rows.reduce((sum, item) => sum + lineExtension(item), 0));
+  let discount = money(discountAmount);
+  if (discount < 0) throw new Error('Discount cannot be negative');
+  if (discount > subtotal) throw new Error('Discount cannot exceed the subtotal');
+  const net = money(subtotal - discount);
+  const taxableGross = taxable
+    ? money(rows.reduce((sum, item) => sum + (itemIsTaxable(item) ? lineExtension(item) : 0), 0))
+    : 0;
+  const share = subtotal > 0 ? taxableGross / subtotal : 0;
+  const taxable_subtotal = money(taxableGross - discount * share);
+  const nontaxable_subtotal = money(net - taxable_subtotal);
+  let sales_tax_rate = 0;
+  if (taxable) {
+    sales_tax_rate = Math.round((Number(rate) || 0) * 10000) / 10000;
+    if (sales_tax_rate < 0 || sales_tax_rate > SALES_TAX.combinedMax + 0.0000001) {
+      throw new Error(`Sales tax rate must be between 0 and ${SALES_TAX.combinedMax}`);
+    }
+  }
+  const sales_tax_amount = taxable ? money(taxable_subtotal * sales_tax_rate) : 0;
   return {
     subtotal,
+    discount_amount: discount,
+    taxable_subtotal,
+    nontaxable_subtotal,
     sales_tax_rate,
     sales_tax_amount,
-    total: money(subtotal + sales_tax_amount),
-    taxable: taxableBase > 0,
+    total: money(net + sales_tax_amount),
   };
 }
 
-function prepareInvoiceItems(items, customer) {
-  if (!customer?.tax_exempt) return items || [];
-  return (items || []).map((item) => ({ ...item, taxable: false }));
+function getIssuedInvoiceModel(invoiceId) {
+  assertDb();
+  const row = rowsFrom(
+    db.exec(
+      `SELECT render_json FROM invoice_documents
+       WHERE invoice_id = ${Number(invoiceId)} AND kind = 'issued'
+       ORDER BY id ASC LIMIT 1`
+    )
+  )[0];
+  if (!row || !row.render_json) return null;
+  try {
+    return JSON.parse(row.render_json);
+  } catch (_) {
+    return null;
+  }
+}
+
+function recordInvoicePdf(invoiceId, { kind, fileName, sha256, byteLength, journalEntryId, renderModel }) {
+  assertDb();
+  const docKind = kind === 'issued' ? 'issued' : 'preview';
+  if (docKind === 'issued') {
+    const existing = issuedInvoiceDocument(invoiceId);
+    if (existing) return existing;
+  } else {
+    const latest = latestInvoiceDocument(invoiceId, 'preview');
+    if (latest && latest.sha256 === sha256) return latest;
+  }
+  const json = docKind === 'issued' && renderModel ? JSON.stringify(renderModel) : '';
+  db.run(
+    `INSERT INTO invoice_documents
+      (invoice_id, kind, file_name, sha256, byte_length, journal_entry_id, render_json, generated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+    [
+      Number(invoiceId),
+      docKind,
+      String(fileName || 'invoice.pdf'),
+      String(sha256 || ''),
+      Number(byteLength) || 0,
+      journalEntryId == null ? null : Number(journalEntryId),
+      json,
+    ]
+  );
+  audit(
+    'invoice',
+    invoiceId,
+    docKind === 'issued' ? 'pdf_issued' : 'pdf_preview',
+    `${fileName || ''} ${sha256 || ''}`
+  );
+  persist();
+  return docKind === 'issued' ? issuedInvoiceDocument(invoiceId) : latestInvoiceDocument(invoiceId, 'preview');
 }
 
 function postInvoiceJournal(invoice) {
@@ -1194,13 +1361,15 @@ function postInvoiceJournal(invoice) {
   const taxPayable = accountByCode('2100')?.id;
   if (!revenue || !ar) throw new Error('Required AR/Revenue accounts missing');
 
-  const buckets = new Map();
+  const label = invoice.invoice_number || formatInvoiceNumber(invoice);
+  const netRevenue = money(Number(invoice.subtotal) - Number(invoice.discount_amount || 0));
+  const lines = [{ account_id: ar, description: label, debit: invoice.total, credit: 0 }];
   const items = invoice.items || [];
-  if (!items.length) {
-    buckets.set(revenue, invoice.subtotal);
-  } else {
+  const gross = money(items.reduce((sum, item) => sum + lineExtension(item), 0));
+  const buckets = new Map();
+  if (gross > 0 && items.length) {
     items.forEach((item) => {
-      const amount = money(Number(item.quantity || 0) * Number(item.unit_price || 0));
+      const amount = lineExtension(item);
       if (!amount) return;
       let accountId = revenue;
       if (item.product_id) {
@@ -1209,22 +1378,19 @@ function postInvoiceJournal(invoice) {
         )[0];
         if (product?.income_account_id) accountId = product.income_account_id;
       }
-      buckets.set(accountId, money((buckets.get(accountId) || 0) + amount));
+      buckets.set(accountId, money((buckets.get(accountId) || 0) + netRevenue * (amount / gross)));
     });
   }
-  if (!buckets.size) buckets.set(revenue, invoice.subtotal);
-  const lines = [
-    { account_id: ar, description: `Invoice #${invoice.id}`, debit: invoice.total, credit: 0 },
-  ];
+  if (!buckets.size) buckets.set(revenue, netRevenue);
   const entries = [...buckets.entries()];
   let allocated = 0;
   entries.forEach(([accountId, amount], index) => {
-    const credit = index === entries.length - 1 ? money(invoice.subtotal - allocated) : amount;
+    const credit = index === entries.length - 1 ? money(netRevenue - allocated) : money(amount);
     allocated = money(allocated + credit);
     if (!credit) return;
     lines.push({
       account_id: accountId,
-      description: `Invoice #${invoice.id} revenue`,
+      description: `${label} revenue`,
       debit: 0,
       credit,
     });
@@ -1233,14 +1399,14 @@ function postInvoiceJournal(invoice) {
     if (!taxPayable) throw new Error('Sales Tax Payable account missing');
     lines.push({
       account_id: taxPayable,
-      description: `Invoice #${invoice.id} sales tax`,
+      description: `${label} Texas sales and use tax`,
       debit: 0,
       credit: invoice.sales_tax_amount,
     });
   }
   return createJournalEntry({
     entry_date: invoice.issue_date,
-    memo: `Invoice #${invoice.id} ${invoice.customer_name}`,
+    memo: `${label} ${invoice.customer_name}`,
     source_type: 'invoice',
     source_id: invoice.id,
     lines,
@@ -1253,12 +1419,22 @@ function postInvoicePayment(invoice) {
   if (!ar || !cash) throw new Error('Required Cash/AR accounts missing');
   return createJournalEntry({
     entry_date: today(),
-    memo: `Payment Invoice #${invoice.id}`,
+    memo: `Payment ${invoice.invoice_number || formatInvoiceNumber(invoice)}`,
     source_type: 'invoice_payment',
     source_id: invoice.id,
     lines: [
-      { account_id: cash, description: `Payment Invoice #${invoice.id}`, debit: invoice.total, credit: 0 },
-      { account_id: ar, description: `Payment Invoice #${invoice.id}`, debit: 0, credit: invoice.total },
+      {
+        account_id: cash,
+        description: `Payment ${invoice.invoice_number || formatInvoiceNumber(invoice)}`,
+        debit: invoice.total,
+        credit: 0,
+      },
+      {
+        account_id: ar,
+        description: `Payment ${invoice.invoice_number || formatInvoiceNumber(invoice)}`,
+        debit: 0,
+        credit: invoice.total,
+      },
     ],
   });
 }
@@ -1278,40 +1454,52 @@ function createInvoice(payload) {
   if (!customer_name) throw new Error('Customer is required');
 
   const profile = getEntityProfile();
-  const items = prepareInvoiceItems(payload.items || [], customer);
-  const headerTaxable = customer?.tax_exempt ? false : !!payload.taxable;
-  const lineWantsTax = items.some((item) => lineTaxFlag(item) === true);
-  const rate =
-    !customer?.tax_exempt && (headerTaxable || lineWantsTax)
-      ? Number(payload.sales_tax_rate != null ? payload.sales_tax_rate : profile.default_sales_tax_rate)
-      : 0;
-  const totals = computeInvoiceTotals(items, headerTaxable, rate);
+  let items = payload.items || [];
+  const taxable = customer?.tax_exempt ? false : !!payload.taxable;
+  if (customer?.tax_exempt) items = items.map((item) => ({ ...item, taxable: false }));
+  const rate = taxable
+    ? Number(payload.sales_tax_rate != null ? payload.sales_tax_rate : profile.default_sales_tax_rate)
+    : 0;
+  const totals = computeInvoiceTotals(items, taxable, rate, payload.discount_amount);
   const revenue = accountByCode('4000');
   const payment_terms =
     String(payload.payment_terms || customer?.payment_terms || profile.payment_terms || 'Net 30').trim() ||
     'Net 30';
   const po_number = String(payload.po_number || '').trim();
+  const issue_date = payload.issue_date || today();
+  const due_date = resolveDueDate(issue_date, payload.due_date, payment_terms);
+  const service_date = String(payload.service_date || '').trim();
+  const exemption_note = String(payload.exemption_note || '').trim();
+  const late_fee_terms = String(payload.late_fee_terms || '').trim();
 
   db.run(
     `INSERT INTO invoices
-      (customer_id, customer_name, status, issue_date, due_date, notes, taxable, sales_tax_rate, sales_tax_amount,
-       subtotal, total, revenue_account_id, po_number, payment_terms, deal_id, quote_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+      (customer_id, customer_name, status, issue_date, due_date, service_date, notes, taxable, sales_tax_rate,
+       sales_tax_amount, subtotal, discount_amount, taxable_subtotal, nontaxable_subtotal, total,
+       revenue_account_id, po_number, payment_terms, exemption_note, late_fee_terms, deal_id, quote_id,
+       created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
     [
       customer_id,
       customer_name,
       status,
-      payload.issue_date || today(),
-      payload.due_date || null,
+      issue_date,
+      due_date,
+      service_date,
       String(payload.notes || '').trim(),
-      totals.taxable ? 1 : 0,
+      taxable ? 1 : 0,
       totals.sales_tax_rate,
       totals.sales_tax_amount,
       totals.subtotal,
+      totals.discount_amount,
+      totals.taxable_subtotal,
+      totals.nontaxable_subtotal,
       totals.total,
       revenue?.id || null,
       po_number,
       payment_terms,
+      exemption_note,
+      late_fee_terms,
       payload.deal_id ? Number(payload.deal_id) : null,
       payload.quote_id ? Number(payload.quote_id) : null,
     ]
@@ -1401,22 +1589,20 @@ function updateInvoice(id, payload) {
   }
 
   const profile = getEntityProfile();
-  const items = prepareInvoiceItems(payload.items || existing.items, customer);
-  const headerTaxable = customer?.tax_exempt
-    ? false
-    : payload.taxable != null
-      ? !!payload.taxable
-      : !!existing.taxable;
-  const lineWantsTax = items.some((item) => lineTaxFlag(item) === true);
-  const rate =
-    !customer?.tax_exempt && (headerTaxable || lineWantsTax)
-      ? Number(
-          payload.sales_tax_rate != null
-            ? payload.sales_tax_rate
-            : existing.sales_tax_rate || profile.default_sales_tax_rate
-        )
-      : 0;
-  const totals = computeInvoiceTotals(items, headerTaxable, rate);
+  let items = payload.items || existing.items;
+  const taxable = customer?.tax_exempt ? false : payload.taxable != null ? !!payload.taxable : existing.taxable;
+  if (customer?.tax_exempt) items = items.map((item) => ({ ...item, taxable: false }));
+  const rate = taxable
+    ? Number(
+        payload.sales_tax_rate != null ? payload.sales_tax_rate : existing.sales_tax_rate || profile.default_sales_tax_rate
+      )
+    : 0;
+  const totals = computeInvoiceTotals(
+    items,
+    taxable,
+    rate,
+    payload.discount_amount != null ? payload.discount_amount : existing.discount_amount
+  );
   const payment_terms =
     String(
       payload.payment_terms ??
@@ -1426,26 +1612,48 @@ function updateInvoice(id, payload) {
         'Net 30'
     ).trim() || 'Net 30';
   const po_number = String(payload.po_number ?? existing.po_number ?? '').trim();
+  const issue_date = payload.issue_date || existing.issue_date;
+  const due_date = resolveDueDate(
+    issue_date,
+    payload.due_date != null ? payload.due_date : existing.due_date,
+    payment_terms
+  );
+  const service_date = String(
+    payload.service_date != null ? payload.service_date : existing.service_date || ''
+  ).trim();
+  const exemption_note = String(
+    payload.exemption_note != null ? payload.exemption_note : existing.exemption_note || ''
+  ).trim();
+  const late_fee_terms = String(
+    payload.late_fee_terms != null ? payload.late_fee_terms : existing.late_fee_terms || ''
+  ).trim();
 
   db.run(
-    `UPDATE invoices SET customer_id=?, customer_name=?, status=?, issue_date=?, due_date=?, notes=?,
-      taxable=?, sales_tax_rate=?, sales_tax_amount=?, subtotal=?, total=?,
-      po_number=?, payment_terms=?, updated_at=datetime('now')
+    `UPDATE invoices SET customer_id=?, customer_name=?, status=?, issue_date=?, due_date=?, service_date=?, notes=?,
+      taxable=?, sales_tax_rate=?, sales_tax_amount=?, subtotal=?, discount_amount=?, taxable_subtotal=?,
+      nontaxable_subtotal=?, total=?, po_number=?, payment_terms=?, exemption_note=?, late_fee_terms=?,
+      updated_at=datetime('now')
      WHERE id=?`,
     [
       customer_id,
       customer_name,
       status,
-      payload.issue_date || existing.issue_date,
-      payload.due_date ?? existing.due_date,
+      issue_date,
+      due_date,
+      service_date,
       String(payload.notes ?? existing.notes).trim(),
-      totals.taxable ? 1 : 0,
+      taxable ? 1 : 0,
       totals.sales_tax_rate,
       totals.sales_tax_amount,
       totals.subtotal,
+      totals.discount_amount,
+      totals.taxable_subtotal,
+      totals.nontaxable_subtotal,
       totals.total,
       po_number,
       payment_terms,
+      exemption_note,
+      late_fee_terms,
       Number(id),
     ]
   );
@@ -1991,29 +2199,14 @@ function salesTaxSummary(year) {
   const y = Number(year) || currentYear();
   const rows = rowsFrom(
     db.exec(
-      `SELECT COALESCE(SUM(sales_tax_amount),0) AS tax_collected,
+      `SELECT COALESCE(SUM(taxable_subtotal),0) AS taxable_sales,
+              COALESCE(SUM(sales_tax_amount),0) AS tax_collected,
               COUNT(*) AS invoice_count
        FROM invoices
        WHERE deleted_at IS NULL AND taxable = 1 AND status IN ('sent','paid')
          AND substr(issue_date,1,4)='${y}'`
     )
   )[0];
-  const taxableSalesRow = rowsFrom(
-    db.exec(
-      `SELECT COALESCE(SUM(
-          CASE
-            WHEN ii.taxable IS NULL AND i.taxable = 1 THEN ii.quantity * ii.unit_price
-            WHEN ii.taxable = 1 THEN ii.quantity * ii.unit_price
-            ELSE 0
-          END
-        ), 0) AS taxable_sales
-       FROM invoices i
-       JOIN invoice_items ii ON ii.invoice_id = i.id
-       WHERE i.deleted_at IS NULL AND i.taxable = 1 AND i.status IN ('sent','paid')
-         AND substr(i.issue_date,1,4)='${y}'`
-    )
-  )[0];
-  rows.taxable_sales = taxableSalesRow?.taxable_sales || 0;
   const profile = getEntityProfile();
   const revenue = booksRevenueExpenses(y).revenue;
   return {
@@ -2027,7 +2220,7 @@ function salesTaxSummary(year) {
     nexusThreshold: SALES_TAX.remoteNexusRevenue,
     nexusAlert: revenue >= SALES_TAX.remoteNexusRevenue,
     notes:
-      'Tracks collected tax on taxable invoices. Confirm Texas taxable-service classifications and local rates before filing.',
+      'Taxable sales are the tax base stored on each posted invoice (after discounts and non-taxable lines). Texas sales tax is stated separately on the invoice PDF. Confirm taxable-service classifications and local rates before filing.',
   };
 }
 
@@ -2149,6 +2342,8 @@ module.exports = {
   companyProfileComplete,
   updateEntityProfile,
   formatInvoiceNumber,
+  getIssuedInvoiceModel,
+  recordInvoicePdf,
   getTaxAccounting,
   listComplianceItems,
   updateComplianceItem,

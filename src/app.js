@@ -246,7 +246,16 @@ async function openInvoicePdfPreview(invoiceId) {
   pdfPreviewState.invoiceId = preview.invoiceId;
   pdfPreviewState.fileName = preview.fileName;
   pdfPreviewState.blobUrl = base64ToBlobUrl(preview.base64);
-  $('pdf-preview-title').textContent = `Invoice #${preview.invoiceId} PDF`;
+  $('pdf-preview-title').textContent = `${preview.invoiceNumber || `Invoice #${preview.invoiceId}`} PDF`;
+  const meta = $('invoice-pdf-meta');
+  if (meta) {
+    try {
+      const row = await window.api.invoices.get(preview.invoiceId);
+      meta.textContent = invoicePdfMeta(row);
+    } catch (_) {
+      /* preview still usable if the archive line cannot refresh */
+    }
+  }
   $('pdf-preview-subtitle').textContent = preview.fileName;
   $('pdf-preview-frame').src = pdfPreviewState.blobUrl;
   $('pdf-preview').classList.remove('hidden');
@@ -383,7 +392,7 @@ function renderList() {
   } else if (state.tab === 'invoices') {
     rows = state.invoices.map(
       (i) => `<button type="button" class="list-item ${String(state.selectedId) === String(i.id) ? 'active' : ''}" data-id="${i.id}">
-        <div class="title">#${i.id} · ${escapeHtml(i.customer_name)} · ${money.format(i.total || 0)}</div>
+        <div class="title">${escapeHtml(i.invoice_number || `#${i.id}`)} · ${escapeHtml(i.customer_name)} · ${money.format(i.total || 0)}</div>
         <div class="meta">${escapeHtml(i.issue_date)} · <span class="pill ${escapeHtml(i.status)}">${escapeHtml(i.status)}</span></div></button>`
     );
   } else if (state.tab === 'expenses') {
@@ -817,59 +826,85 @@ function renderPartyDetail(kind, row) {
 }
 
 function blankLine() {
-  return { description: '', quantity: 1, unit_price: 0, product_id: '', taxable: null };
+  return { description: '', quantity: 1, unit_price: 0, product_id: '', taxable: true };
 }
 
 function activeProducts() {
   return (state.products || []).filter((product) => product.is_active !== false);
 }
 
+function invoicePdfMeta(invoice) {
+  if (!invoice) return '';
+  const doc = invoice.issued_pdf || invoice.latest_pdf;
+  const journal = invoice.journal_entry_id ? `Posted to ledger (journal #${invoice.journal_entry_id}). ` : '';
+  if (!doc) return journal.trim();
+  const kind = doc.kind === 'issued' ? 'Issued PDF locked to this invoice' : 'Latest PDF preview';
+  const short = String(doc.sha256 || '').slice(0, 12);
+  return `${journal}${kind}: ${doc.file_name}${short ? ` · ${short}…` : ''}`;
+}
+
+function previewInvoiceTotals(lines, taxable, rate, discount) {
+  const round = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const subtotal = round(lines.reduce((sum, line) => sum + line.quantity * line.unit_price, 0));
+  const disc = Math.min(Math.max(round(discount), 0), subtotal);
+  const net = round(subtotal - disc);
+  const taxableGross = taxable
+    ? round(lines.reduce((sum, line) => sum + (line.taxable === false ? 0 : line.quantity * line.unit_price), 0))
+    : 0;
+  const share = subtotal > 0 ? taxableGross / subtotal : 0;
+  const taxableBase = round(taxableGross - disc * share);
+  const tax = taxable ? round(taxableBase * rate) : 0;
+  return { subtotal, disc, taxableBase, tax, total: round(net + tax) };
+}
+
 function renderInvoiceDetail(invoice) {
   const isNew = !invoice;
   const items = invoice?.items?.length ? invoice.items : [blankLine()];
   const customers = state.customers;
+  const locked = !!(invoice && invoice.journal_entry_id);
   $('detail-root').innerHTML = detailShell(
-    isNew ? 'New invoice' : `Invoice #${invoice.id}`,
+    isNew ? 'New invoice' : escapeHtml(invoice.invoice_number || `Invoice #${invoice.id}`),
     `${isNew ? '' : '<button type="button" class="btn ghost" id="detail-pdf">PDF</button><button type="button" class="btn danger" id="detail-delete">Delete</button>'}
-     <button type="button" class="btn primary" id="detail-save">Save</button>`,
+     ${locked && invoice.status === 'sent' ? '<button type="button" class="btn primary" id="detail-paid">Mark paid</button>' : ''}
+     ${locked ? '' : '<button type="button" class="btn primary" id="detail-save">Save</button>'}`,
     `<div class="field-grid">
       <label class="field">Customer
-        <select id="d-customer"><option value="">Select…</option>
+        <select id="d-customer" ${locked ? 'disabled' : ''}><option value="">Select…</option>
           ${customers.map((c)=>`<option value="${c.id}" ${String(invoice?.customer_id)===String(c.id)?'selected':''}>${escapeHtml(c.name)}</option>`).join('')}
         </select>
       </label>
       <label class="field">Status
-        <select id="d-status">${['draft','sent','paid'].map((s)=>`<option value="${s}" ${ (invoice?.status||'draft')===s?'selected':''}>${s}</option>`).join('')}</select>
+        <select id="d-status" ${locked ? 'disabled' : ''}>${['draft','sent','paid'].map((s)=>`<option value="${s}" ${ (invoice?.status||'draft')===s?'selected':''}>${s}</option>`).join('')}</select>
       </label>
-      <label class="field">Issue date<input id="d-date" type="date" value="${escapeHtml(invoice?.issue_date || today())}" /></label>
-      <label class="field">Due date<input id="d-due" type="date" value="${escapeHtml(invoice?.due_date || '')}" /></label>
-      <label class="field">PO number<input id="d-po" value="${escapeHtml(invoice?.po_number || '')}" /></label>
-      <label class="field">Payment terms<input id="d-terms" value="${escapeHtml(invoice?.payment_terms || state.company?.payment_terms || 'Net 30')}" /></label>
-      <label class="field checkbox-field"><input id="d-taxable" type="checkbox" ${invoice?.taxable ? 'checked' : ''}/> Taxable (sales tax)</label>
-      <label class="field">Sales tax rate<input id="d-taxrate" type="number" step="0.0001" min="0" max="0.0825" value="${invoice?.sales_tax_rate ?? 0.0625}" /></label>
-      <label class="field full">Notes<textarea id="d-notes" rows="2">${escapeHtml(invoice?.notes || '')}</textarea></label>
+      <label class="field">Issue date<input id="d-date" type="date" ${locked ? 'disabled' : ''} value="${escapeHtml(invoice?.issue_date || today())}" /></label>
+      <label class="field">Due date<input id="d-due" type="date" ${locked ? 'disabled' : ''} value="${escapeHtml(invoice?.due_date || '')}" /></label>
+      <label class="field">Service date<input id="d-service" type="date" ${locked ? 'disabled' : ''} value="${escapeHtml(invoice?.service_date || '')}" /></label>
+      <label class="field">PO number<input id="d-po" ${locked ? 'disabled' : ''} value="${escapeHtml(invoice?.po_number || '')}" /></label>
+      <label class="field">Payment terms<input id="d-terms" ${locked ? 'disabled' : ''} value="${escapeHtml(invoice?.payment_terms || state.company?.payment_terms || 'Net 30')}" /></label>
+      <label class="field">Discount<input id="d-discount" type="number" min="0" step="0.01" ${locked ? 'disabled' : ''} value="${invoice?.discount_amount ?? 0}" /></label>
+      <label class="field checkbox-field"><input id="d-taxable" type="checkbox" ${locked ? 'disabled' : ''} ${invoice?.taxable ? 'checked' : ''}/> Taxable (sales tax)</label>
+      <label class="field">Sales tax rate<input id="d-taxrate" type="number" step="0.0001" min="0" max="0.0825" ${locked ? 'disabled' : ''} value="${invoice?.sales_tax_rate ?? state.company?.default_sales_tax_rate ?? 0.0625}" /></label>
+      <label class="field full">Exemption note<textarea id="d-exempt" rows="2" ${locked ? 'disabled' : ''}>${escapeHtml(invoice?.exemption_note || '')}</textarea></label>
+      <label class="field full">Late fee terms<textarea id="d-late" rows="2" ${locked ? 'disabled' : ''}>${escapeHtml(invoice?.late_fee_terms || '')}</textarea></label>
+      <label class="field full">Notes<textarea id="d-notes" rows="2" ${locked ? 'disabled' : ''}>${escapeHtml(invoice?.notes || '')}</textarea></label>
     </div>
+    <p class="muted">Leave the due date blank to calculate it from the payment terms (Net 30, Net 15, or Due on Receipt). Uncheck Tax on a line when that charge is not taxable.</p>
     <h3 class="section-title">Line items</h3>
     <div class="line-items" id="d-lines"></div>
-    <button type="button" class="btn ghost" id="add-line">Add line</button>
+    ${locked ? '' : '<button type="button" class="btn ghost" id="add-line">Add line</button>'}
     <p class="muted" id="d-totals"></p>
     ${invoice?.deal ? `<p class="muted">CRM deal #${invoice.deal.id} · ${escapeHtml(invoice.deal.name)} · ${escapeHtml(invoice.deal.stage)} · books status ${escapeHtml(invoice.deal.accounting_status || invoice.status)}</p>` : ''}
-    ${invoice?.journal_entry_id ? `<p class="muted">Posted to ledger (journal #${invoice.journal_entry_id}${invoice.payment_journal_entry_id ? `, payment journal #${invoice.payment_journal_entry_id}` : ''}). A sent invoice can be marked paid without editing lines.</p>` : ''}`
+    <p class="muted" id="invoice-pdf-meta">${escapeHtml(invoicePdfMeta(invoice))}</p>`
   );
 
   const linesRoot = $('d-lines');
-  let lines = items.map((i) => ({ ...i }));
-  function lineTaxChecked(item) {
-    if (item.taxable === true || item.taxable === 1) return true;
-    if (item.taxable === false || item.taxable === 0) return false;
-    return !!invoice?.taxable;
-  }
+  let lines = items.map((item) => ({ ...item, taxable: item.taxable !== false }));
   function renderLines() {
     const products = activeProducts();
     linesRoot.innerHTML = lines
       .map(
-        (item, index) => `<div class="line-item">
-        <select data-i="${index}" data-f="product_id">
+        (item, index) => `<div class="line-item invoice-line">
+        <select data-i="${index}" data-f="product_id" ${locked ? 'disabled' : ''}>
           <option value="">Custom</option>
           ${products
             .map(
@@ -878,11 +913,11 @@ function renderInvoiceDetail(invoice) {
             )
             .join('')}
         </select>
-        <input data-i="${index}" data-f="description" placeholder="Description" value="${escapeHtml(item.description || '')}" />
-        <input data-i="${index}" data-f="quantity" type="number" step="0.01" value="${item.quantity}" />
-        <input data-i="${index}" data-f="unit_price" type="number" step="0.01" value="${item.unit_price}" />
-        <label class="checkbox-inline"><input data-i="${index}" data-f="taxable" type="checkbox" ${lineTaxChecked(item) ? 'checked' : ''}/> Tax</label>
-        <button type="button" class="btn ghost" data-remove="${index}">×</button></div>`
+        <input data-i="${index}" data-f="description" placeholder="Description" ${locked ? 'disabled' : ''} value="${escapeHtml(item.description || '')}" />
+        <input data-i="${index}" data-f="quantity" type="number" step="0.01" ${locked ? 'disabled' : ''} value="${item.quantity}" />
+        <input data-i="${index}" data-f="unit_price" type="number" step="0.01" ${locked ? 'disabled' : ''} value="${item.unit_price}" />
+        <label class="line-tax"><input data-i="${index}" data-f="taxable" type="checkbox" ${locked ? 'disabled' : ''} ${item.taxable === false ? '' : 'checked'}/> Tax</label>
+        ${locked ? '' : `<button type="button" class="btn ghost" data-remove="${index}">×</button>`}</div>`
       )
       .join('');
     updateTotals();
@@ -893,96 +928,136 @@ function renderInvoiceDetail(invoice) {
       const desc = linesRoot.querySelector(`[data-i="${index}"][data-f="description"]`);
       const qty = linesRoot.querySelector(`[data-i="${index}"][data-f="quantity"]`);
       const price = linesRoot.querySelector(`[data-i="${index}"][data-f="unit_price"]`);
-      const taxable = linesRoot.querySelector(`[data-i="${index}"][data-f="taxable"]`);
+      const tax = linesRoot.querySelector(`[data-i="${index}"][data-f="taxable"]`);
       return {
         product_id: product?.value || '',
         description: desc?.value || '',
         quantity: Number(qty?.value || 0),
         unit_price: Number(price?.value || 0),
-        taxable: !!taxable?.checked,
+        taxable: tax ? tax.checked : item.taxable !== false,
       };
     });
   }
   function updateTotals() {
     const current = readLines();
-    const subtotal = current.reduce((s, l) => s + l.quantity * l.unit_price, 0);
-    const customer = state.customers.find((row) => String(row.id) === String($('d-customer').value));
-    const rate = Number($('d-taxrate').value || 0);
-    const taxableBase = customer?.tax_exempt ? 0 : current.reduce((s, l) => s + (l.taxable ? l.quantity * l.unit_price : 0), 0);
-    const tax = taxableBase * rate;
-    $('d-totals').textContent = `${customer?.tax_exempt ? 'Tax-exempt customer. ' : ''}Subtotal ${money.format(subtotal)} · Tax ${money.format(tax)} · Total ${money.format(subtotal + tax)}`;
-    $('d-taxable').checked = taxableBase > 0;
+    const customer = customers.find((row) => String(row.id) === String($('d-customer').value));
+    const headerTaxable = customer?.tax_exempt ? false : $('d-taxable').checked;
+    const totals = previewInvoiceTotals(
+      current,
+      headerTaxable,
+      Number($('d-taxrate').value || 0),
+      Number($('d-discount').value || 0)
+    );
+    const exemptNote = customer?.tax_exempt ? 'Tax-exempt customer. ' : '';
+    $('d-totals').textContent = `${exemptNote}Subtotal ${money.format(totals.subtotal)} · Discount ${money.format(totals.disc)} · Taxable ${money.format(totals.taxableBase)} · Texas sales tax ${money.format(totals.tax)} · Total ${money.format(totals.total)}`;
   }
   renderLines();
-  linesRoot.addEventListener('input', () => {
-    lines = readLines();
-    updateTotals();
-  });
-  linesRoot.addEventListener('change', (event) => {
-    lines = readLines();
-    if (event.target.dataset.f === 'product_id' && event.target.value) {
-      const product = activeProducts().find((item) => String(item.id) === event.target.value);
-      const index = Number(event.target.dataset.i);
-      if (product && lines[index]) {
-        lines[index].description = product.name;
-        lines[index].unit_price = product.default_price;
-        lines[index].taxable = !!product.taxable;
-        lines[index].product_id = product.id;
+  if (!locked) {
+    linesRoot.addEventListener('input', () => {
+      lines = readLines();
+      updateTotals();
+    });
+    linesRoot.addEventListener('change', (event) => {
+      lines = readLines();
+      if (event.target.dataset.f === 'product_id' && event.target.value) {
+        const product = activeProducts().find((item) => String(item.id) === event.target.value);
+        const index = Number(event.target.dataset.i);
+        if (product && lines[index]) {
+          lines[index].description = product.name;
+          lines[index].unit_price = product.default_price;
+          lines[index].taxable = !!product.taxable;
+          lines[index].product_id = product.id;
+          renderLines();
+          return;
+        }
       }
+      updateTotals();
+    });
+    linesRoot.addEventListener('click', (e) => {
+      if (e.target.dataset.remove == null) return;
+      lines = readLines();
+      lines.splice(Number(e.target.dataset.remove), 1);
+      if (!lines.length) lines = [blankLine()];
       renderLines();
-      return;
-    }
-    updateTotals();
-  });
-  linesRoot.addEventListener('click', (e) => {
-    if (e.target.dataset.remove == null) return;
-    lines = readLines();
-    lines.splice(Number(e.target.dataset.remove), 1);
-    if (!lines.length) lines = [blankLine()];
-    renderLines();
-  });
-  $('add-line').addEventListener('click', () => {
-    lines = readLines();
-    lines.push(blankLine());
-    renderLines();
-  });
-  $('d-taxable').addEventListener('change', () => {
-    const checked = $('d-taxable').checked;
-    lines = readLines().map((line) => ({ ...line, taxable: checked }));
-    renderLines();
-  });
-  $('d-taxrate').addEventListener('input', updateTotals);
-  $('d-customer').addEventListener('change', updateTotals);
+    });
+    $('add-line').addEventListener('click', () => {
+      lines = readLines();
+      lines.push(blankLine());
+      renderLines();
+    });
+    $('d-taxable').addEventListener('change', updateTotals);
+    $('d-taxrate').addEventListener('input', updateTotals);
+    $('d-discount').addEventListener('input', updateTotals);
+    $('d-customer').addEventListener('change', () => {
+      const customer = customers.find((row) => String(row.id) === $('d-customer').value);
+      if (!customer) return;
+      if (customer.payment_terms && !$('d-terms').dataset.touched) $('d-terms').value = customer.payment_terms;
+      if (customer.tax_exempt) {
+        $('d-taxable').checked = false;
+        if (!$('d-exempt').value.trim()) $('d-exempt').value = 'Exemption or resale certificate on file.';
+      }
+      updateTotals();
+    });
+    $('d-terms').addEventListener('input', () => {
+      $('d-terms').dataset.touched = '1';
+    });
 
-  $('detail-save').addEventListener('click', async () => {
-    try {
-      const payload = {
-        customer_id: Number($('d-customer').value) || null,
-        status: $('d-status').value,
-        issue_date: $('d-date').value,
-        due_date: $('d-due').value || null,
-        po_number: $('d-po').value.trim(),
-        payment_terms: $('d-terms').value.trim(),
-        notes: $('d-notes').value.trim(),
-        taxable: $('d-taxable').checked,
-        sales_tax_rate: Number($('d-taxrate').value || 0),
-        items: readLines()
-          .filter((l) => l.description)
-          .map((l) => ({ ...l, product_id: Number(l.product_id) || null })),
-      };
-      if (!payload.customer_id) return notify('Select a customer.');
-      if (!payload.items.length) return notify('Add at least one line item.');
-      const saved = isNew
-        ? await window.api.invoices.create(payload)
-        : await window.api.invoices.update(invoice.id, payload);
-      state.creating = false;
-      state.selectedId = saved.id;
-      await refreshList();
-      await showSelectedDetail();
-    } catch (error) {
-      await notify(error.message);
-    }
-  });
+    $('detail-save').addEventListener('click', async () => {
+      try {
+        const payload = {
+          customer_id: Number($('d-customer').value) || null,
+          status: $('d-status').value,
+          issue_date: $('d-date').value,
+          due_date: $('d-due').value || null,
+          service_date: $('d-service').value || '',
+          po_number: $('d-po').value.trim(),
+          payment_terms: $('d-terms').value.trim(),
+          discount_amount: Number($('d-discount').value || 0),
+          exemption_note: $('d-exempt').value.trim(),
+          late_fee_terms: $('d-late').value.trim(),
+          notes: $('d-notes').value.trim(),
+          taxable: $('d-taxable').checked,
+          sales_tax_rate: Number($('d-taxrate').value || 0),
+          items: readLines()
+            .filter((line) => line.description)
+            .map((line) => ({ ...line, product_id: Number(line.product_id) || null })),
+        };
+        if (!payload.customer_id) return notify('Select a customer.');
+        if (!payload.items.length) return notify('Add at least one line item.');
+        const saved = isNew
+          ? await window.api.invoices.create(payload)
+          : await window.api.invoices.update(invoice.id, payload);
+        state.creating = false;
+        state.selectedId = saved.id;
+        await refreshList();
+        await showSelectedDetail();
+      } catch (error) {
+        await notify(error.message);
+      }
+    });
+  }
+  if (!isNew && invoice.status === 'sent' && $('detail-paid')) {
+    $('detail-paid').addEventListener('click', async () => {
+      try {
+        const saved = await window.api.invoices.update(invoice.id, {
+          status: 'paid',
+          customer_id: invoice.customer_id,
+          issue_date: invoice.issue_date,
+          due_date: invoice.due_date,
+          notes: invoice.notes,
+          po_number: invoice.po_number,
+          payment_terms: invoice.payment_terms,
+          taxable: invoice.taxable,
+          items: invoice.items,
+        });
+        state.selectedId = saved.id;
+        await refreshList({ keepSelection: true });
+        await showSelectedDetail();
+      } catch (error) {
+        await notify(error.message);
+      }
+    });
+  }
   if (!isNew) {
     $('detail-pdf').addEventListener('click', async () => {
       try {

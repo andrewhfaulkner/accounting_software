@@ -101,7 +101,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .line-items { display: flex; flex-direction: column; gap: 8px; }
 .line-item { display: grid; grid-template-columns: 1fr 1.4fr 0.55fr 0.7fr auto auto; gap: 8px; align-items: center; }
+.line-item.invoice-line { grid-template-columns: minmax(140px, 0.9fr) minmax(0, 1.5fr) 0.5fr 0.7fr auto auto; align-items: center; }
 .line-item select, .quote-line select { width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; background: #fff; }
+.line-tax { display: flex; align-items: center; gap: 4px; font-size: 0.78rem; color: var(--muted); white-space: nowrap; }
+.line-tax input { width: auto; }
 .workspace.board-open { grid-template-columns: 1fr; }
 .workspace.board-open .list-pane { display: none; }
 .board-wrap { overflow-x: auto; }
