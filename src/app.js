@@ -1441,16 +1441,21 @@ function renderInvoiceDetail(invoice) {
     if (!nextStatus || nextStatus === previous || statusSaveInFlight) return;
     statusSaveInFlight = true;
     paintInvoiceStatus(nextStatus);
-    const payload = invoicePayload(nextStatus);
-    if (!payload.customer_id) {
-      paintInvoiceStatus(previous);
-      statusSaveInFlight = false;
-      return notify('Select a customer.');
-    }
-    if (!payload.items.length) {
-      paintInvoiceStatus(previous);
-      statusSaveInFlight = false;
-      return notify('Add at least one line item.');
+    // A sent invoice is already posted. Paid only records the payment; the form
+    // fields are not an edit, and the books reject a full update.
+    const markPaidOnly = !isNew && invoice.journal_entry_id && invoice.status === 'sent' && nextStatus === 'paid';
+    const payload = markPaidOnly ? { status: 'paid' } : invoicePayload(nextStatus);
+    if (!markPaidOnly) {
+      if (!payload.customer_id) {
+        paintInvoiceStatus(previous);
+        statusSaveInFlight = false;
+        return notify('Select a customer.');
+      }
+      if (!payload.items.length) {
+        paintInvoiceStatus(previous);
+        statusSaveInFlight = false;
+        return notify('Add at least one line item.');
+      }
     }
     try {
       const saved = isNew
@@ -1541,17 +1546,7 @@ function renderInvoiceDetail(invoice) {
   if (!isNew && invoice.status === 'sent' && $('detail-paid')) {
     $('detail-paid').addEventListener('click', async () => {
       try {
-        const saved = await window.api.invoices.update(invoice.id, {
-          status: 'paid',
-          customer_id: invoice.customer_id,
-          issue_date: invoice.issue_date,
-          due_date: invoice.due_date,
-          notes: invoice.notes,
-          po_number: invoice.po_number,
-          payment_terms: invoice.payment_terms,
-          taxable: invoice.taxable,
-          items: invoice.items,
-        });
+        const saved = await window.api.invoices.update(invoice.id, { status: 'paid' });
         state.selectedId = saved.id;
         await refreshList({ keepSelection: true });
         await showSelectedDetail();
