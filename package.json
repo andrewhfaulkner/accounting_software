@@ -1,7 +1,7 @@
 {
   "name": "ledger-local",
   "version": "1.0.0",
-  "description": "Simple desktop accounting MVP for expenses and invoices",
+  "description": "Local double-entry bookkeeping with Texas tax-accounting helpers",
   "main": "electron/main.js",
   "author": "Ledger Local",
   "license": "MIT",

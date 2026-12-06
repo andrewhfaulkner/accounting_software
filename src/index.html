@@ -18,10 +18,16 @@
           <strong>Ledger Local</strong>
         </div>
         <nav class="tabs" role="tablist" aria-label="Main">
-          <button type="button" class="tab active" data-tab="expenses" role="tab">Expenses</button>
-          <button type="button" class="tab" data-tab="invoices" role="tab">Invoices</button>
-          <button type="button" class="tab" data-tab="clients" role="tab">Clients</button>
-          <button type="button" class="tab" data-tab="tax" role="tab">Tax prep</button>
+          <button type="button" class="tab active" data-tab="dashboard">Dashboard</button>
+          <button type="button" class="tab" data-tab="accounts">Accounts</button>
+          <button type="button" class="tab" data-tab="customers">Customers</button>
+          <button type="button" class="tab" data-tab="vendors">Vendors</button>
+          <button type="button" class="tab" data-tab="invoices">Invoices</button>
+          <button type="button" class="tab" data-tab="expenses">Expenses</button>
+          <button type="button" class="tab" data-tab="ledger">Ledger</button>
+          <button type="button" class="tab" data-tab="reports">Reports</button>
+          <button type="button" class="tab" data-tab="salestax">Sales tax</button>
+          <button type="button" class="tab" data-tab="compliance">Compliance</button>
         </nav>
         <div class="top-actions">
           <button type="button" id="btn-export" class="btn ghost">Export Excel</button>
@@ -32,32 +38,28 @@
       <div class="workspace">
         <aside class="list-pane">
           <div class="list-toolbar" id="list-toolbar"></div>
-          <div id="followup-banner" class="followup-banner hidden"></div>
           <div class="list-scroll" id="list-root"></div>
         </aside>
-
         <section class="detail-pane" id="detail-root">
           <div class="detail-empty">
             <h2>Select a record</h2>
-            <p>Choose an item on the left, or click New to create one.</p>
+            <p>Choose an item on the left, or click New.</p>
           </div>
         </section>
       </div>
     </div>
 
-    <datalist id="category-options"></datalist>
-
-    <div id="app-modal" class="app-modal hidden" role="dialog" aria-modal="true" aria-labelledby="app-modal-title">
+    <div id="app-modal" class="app-modal hidden" role="dialog" aria-modal="true">
       <div class="app-modal-panel">
         <p id="app-modal-title" class="app-modal-message"></p>
         <div class="app-modal-actions">
-          <button type="button" class="btn ghost" id="app-modal-cancel">Cancel</button>
+          <button type="button" class="btn ghost hidden" id="app-modal-cancel">Cancel</button>
           <button type="button" class="btn primary" id="app-modal-ok">OK</button>
         </div>
       </div>
     </div>
 
-    <div id="pdf-preview" class="pdf-preview hidden" role="dialog" aria-modal="true" aria-labelledby="pdf-preview-title">
+    <div id="pdf-preview" class="pdf-preview hidden" role="dialog" aria-modal="true">
       <div class="pdf-preview-shell">
         <header class="pdf-preview-toolbar">
           <div>

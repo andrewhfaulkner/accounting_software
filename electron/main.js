@@ -16,11 +16,6 @@ function loadPdf() {
 
 let mainWindow = null;
 
-/**
- * Electron on Windows can leave the renderer without IME/Blink focus after a
- * native dialog closes, so real keystrokes produce keydown but no WM_CHAR and
- * typed text never appears. Nudge focus back onto the webContents.
- */
 function restoreRendererFocus(win = mainWindow) {
   if (!win || win.isDestroyed()) return;
   try {
@@ -29,49 +24,41 @@ function restoreRendererFocus(win = mainWindow) {
       win.focus();
     }
     win.webContents.focus();
-  } catch (_) {
-    // Window may be closing.
-  }
+  } catch (_) {}
 }
 
 function buildAppMenu() {
-  const template = [
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
-        { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'pasteAndMatchStyle' },
-        { role: 'delete' },
-        { type: 'separator' },
-        { role: 'selectAll' },
-      ],
-    },
-    {
-      label: 'View',
-      submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { role: 'togglefullscreen' }],
-    },
-    {
-      label: 'Window',
-      submenu: [{ role: 'minimize' }, { role: 'close' }],
-    },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: 'Edit',
+        submenu: [
+          { role: 'undo' },
+          { role: 'redo' },
+          { type: 'separator' },
+          { role: 'cut' },
+          { role: 'copy' },
+          { role: 'paste' },
+          { role: 'selectAll' },
+        ],
+      },
+      {
+        label: 'View',
+        submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { role: 'togglefullscreen' }],
+      },
+      { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] },
+    ])
+  );
 }
 
 async function createWindow() {
   await db.initDatabase(app.getPath('userData'));
   buildAppMenu();
-
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 980,
-    minHeight: 640,
+    width: 1360,
+    height: 860,
+    minWidth: 1024,
+    minHeight: 680,
     title: 'Ledger Local',
     backgroundColor: '#f3f1ec',
     webPreferences: {
@@ -81,7 +68,6 @@ async function createWindow() {
       spellcheck: true,
     },
   });
-
   mainWindow.loadFile(path.join(__dirname, '..', 'src', 'index.html'));
   mainWindow.on('focus', () => {
     try {
@@ -91,50 +77,62 @@ async function createWindow() {
 }
 
 app.whenReady().then(createWindow);
-
 app.on('before-quit', () => {
   try {
     db.persist();
-  } catch (_) {
-    // Database may already be closed during shutdown.
-  }
+  } catch (_) {}
 });
-
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
-
 app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) createWindow();
 });
 
-ipcMain.handle('expenses:list', (_event, filters) => db.listExpenses(filters || {}));
-ipcMain.handle('expenses:categories', () => db.getExpenseCategories());
-ipcMain.handle('expenses:create', (_event, payload) => db.createExpense(payload));
-ipcMain.handle('expenses:update', (_event, id, payload) => db.updateExpense(id, payload));
-ipcMain.handle('expenses:delete', (_event, id) => db.deleteExpense(id));
+function handle(channel, fn) {
+  ipcMain.handle(channel, fn);
+}
 
-ipcMain.handle('clients:list', (_event, filters) => db.listClients(filters || {}));
-ipcMain.handle('clients:get', (_event, id) => db.getClient(id));
-ipcMain.handle('clients:crm', (_event, id) => db.getClientCrm(id));
-ipcMain.handle('clients:create', (_event, payload) => db.createClient(payload));
-ipcMain.handle('clients:update', (_event, id, payload) => db.updateClient(id, payload));
-ipcMain.handle('clients:delete', (_event, id) => db.deleteClient(id));
-ipcMain.handle('clients:addNote', (_event, id, body) => db.addClientNote(id, body));
-ipcMain.handle('clients:addFollowup', (_event, id, payload) => db.addClientFollowup(id, payload));
-ipcMain.handle('clients:completeFollowup', (_event, followupId) =>
-  db.completeClientFollowup(followupId)
-);
-ipcMain.handle('clients:addActivity', (_event, id, payload) => db.addClientActivity(id, payload));
-ipcMain.handle('clients:openFollowups', () => db.listOpenFollowups());
+handle('dashboard:get', () => db.dashboard());
+handle('accounts:list', (_e, opts) => db.listAccounts(opts || {}));
+handle('accounts:create', (_e, p) => db.createAccount(p));
+handle('accounts:update', (_e, id, p) => db.updateAccount(id, p));
+handle('journal:list', (_e, f) => db.listJournalEntries(f || {}));
+handle('journal:create', (_e, p) => db.createJournalEntry(p));
+handle('journal:get', (_e, id) => db.getJournalEntry(id));
+handle('reports:pl', (_e, year) => db.profitAndLoss({ year }));
+handle('reports:bs', (_e, asOf) => db.balanceSheet({ asOf }));
+handle('reports:tb', (_e, year) => db.trialBalance({ year }));
+handle('reports:cf', (_e, year) => db.cashFlowSimple({ year }));
+handle('customers:list', (_e, f) => db.listCustomers(f || {}));
+handle('customers:get', (_e, id) => db.getCustomer(id));
+handle('customers:create', (_e, p) => db.createCustomer(p));
+handle('customers:update', (_e, id, p) => db.updateCustomer(id, p));
+handle('customers:delete', (_e, id) => db.deleteCustomer(id));
+handle('vendors:list', (_e, f) => db.listVendors(f || {}));
+handle('vendors:get', (_e, id) => db.getVendor(id));
+handle('vendors:create', (_e, p) => db.createVendor(p));
+handle('vendors:update', (_e, id, p) => db.updateVendor(id, p));
+handle('vendors:delete', (_e, id) => db.deleteVendor(id));
+handle('vendors:1099', (_e, year) => db.vendorPayTotals(year));
+handle('invoices:list', (_e, f) => db.listInvoices(f || {}));
+handle('invoices:get', (_e, id) => db.getInvoice(id));
+handle('invoices:create', (_e, p) => db.createInvoice(p));
+handle('invoices:update', (_e, id, p) => db.updateInvoice(id, p));
+handle('invoices:delete', (_e, id) => db.deleteInvoice(id));
+handle('expenses:list', (_e, f) => db.listExpenses(f || {}));
+handle('expenses:get', (_e, id) => db.getExpense(id));
+handle('expenses:create', (_e, p) => db.createExpense(p));
+handle('expenses:update', (_e, id, p) => db.updateExpense(id, p));
+handle('expenses:delete', (_e, id) => db.deleteExpense(id));
+handle('tax:get', (_e, year) => db.getTaxAccounting(year));
+handle('tax:updateProfile', (_e, p) => db.updateEntityProfile(p || {}));
+handle('tax:updateCompliance', (_e, id, status) => db.updateComplianceItem(id, status));
+handle('tax:salesSummary', (_e, year) => db.salesTaxSummary(year));
+handle('audit:list', (_e, limit) => db.listAuditEvents({ limit }));
+handle('db:path', () => db.getDatabasePath());
 
-ipcMain.handle('invoices:list', (_event, filters) => db.listInvoices(filters || {}));
-ipcMain.handle('invoices:get', (_event, id) => db.getInvoice(id));
-ipcMain.handle('invoices:create', (_event, payload) => db.createInvoice(payload));
-ipcMain.handle('invoices:update', (_event, id, payload) => db.updateInvoice(id, payload));
-ipcMain.handle('invoices:delete', (_event, id) => db.deleteInvoice(id));
-
-ipcMain.handle('export:excel', async () => {
+handle('export:excel', async () => {
   const stamp = new Date().toISOString().slice(0, 10);
   const result = await dialog.showSaveDialog(mainWindow, {
     title: 'Export to Excel',
@@ -142,23 +140,22 @@ ipcMain.handle('export:excel', async () => {
     filters: [{ name: 'Excel Workbook', extensions: ['xlsx'] }],
   });
   restoreRendererFocus();
-
-  if (result.canceled || !result.filePath) {
-    return { canceled: true };
-  }
-
+  if (result.canceled || !result.filePath) return { canceled: true };
   const { exportToExcel } = loadExport();
   const exportResult = await exportToExcel(result.filePath);
   restoreRendererFocus();
   return { canceled: false, ...exportResult };
 });
 
-async function saveInvoicePdfWithDialog(id) {
-  const invoice = db.getInvoice(id);
-  if (!invoice) {
-    throw new Error('Invoice not found');
-  }
+handle('invoices:pdfPreview', async (_e, id) => {
+  const { generateInvoicePdfBuffer } = loadPdf();
+  const { buffer, invoice, fileName } = await generateInvoicePdfBuffer(id);
+  return { ok: true, invoiceId: invoice.id, fileName, base64: buffer.toString('base64') };
+});
 
+async function saveInvoicePdf(id) {
+  const invoice = db.getInvoice(id);
+  if (!invoice) throw new Error('Invoice not found');
   const { generateInvoicePdf, suggestedPdfName } = loadPdf();
   const result = await dialog.showSaveDialog(mainWindow, {
     title: 'Save invoice PDF',
@@ -166,32 +163,15 @@ async function saveInvoicePdfWithDialog(id) {
     filters: [{ name: 'PDF', extensions: ['pdf'] }],
   });
   restoreRendererFocus();
-
-  if (result.canceled || !result.filePath) {
-    return { canceled: true };
-  }
-
+  if (result.canceled || !result.filePath) return { canceled: true };
   const pdfResult = await generateInvoicePdf(id, result.filePath);
-  db.recordPdfGenerated(id, result.filePath);
   restoreRendererFocus();
-  return { canceled: false, ...pdfResult, dbPath: db.getDatabasePath() };
+  return { canceled: false, ...pdfResult };
 }
 
-ipcMain.handle('invoices:pdfPreview', async (_event, id) => {
-  const { generateInvoicePdfBuffer } = loadPdf();
-  const { buffer, invoice, fileName } = await generateInvoicePdfBuffer(id);
-  return {
-    ok: true,
-    invoiceId: invoice.id,
-    fileName,
-    base64: buffer.toString('base64'),
-  };
-});
-
-ipcMain.handle('invoices:pdfSave', async (_event, id) => saveInvoicePdfWithDialog(id));
-ipcMain.handle('invoices:pdf', async (_event, id) => saveInvoicePdfWithDialog(id));
-
-ipcMain.handle('invoices:pdfOpen', async (_event, id) => {
+handle('invoices:pdfSave', async (_e, id) => saveInvoicePdf(id));
+handle('invoices:pdf', async (_e, id) => saveInvoicePdf(id));
+handle('invoices:pdfOpen', async (_e, id) => {
   const { generateInvoicePdfBuffer, suggestedPdfName } = loadPdf();
   const { buffer, invoice } = await generateInvoicePdfBuffer(id);
   const tempDir = path.join(os.tmpdir(), 'ledger-local-pdf');
@@ -199,18 +179,6 @@ ipcMain.handle('invoices:pdfOpen', async (_event, id) => {
   const tempPath = path.join(tempDir, suggestedPdfName(invoice));
   fs.writeFileSync(tempPath, buffer);
   const openError = await shell.openPath(tempPath);
-  if (openError) {
-    throw new Error(openError);
-  }
+  if (openError) throw new Error(openError);
   return { ok: true, path: tempPath, invoiceId: invoice.id };
-});
-
-ipcMain.handle('tax:get', (_event, year) => db.getTaxPrep(year));
-ipcMain.handle('tax:updateProfile', (_event, payload) => db.updateTaxProfile(payload || {}));
-ipcMain.handle('tax:updateFiling', (_event, id, status) => db.updateTaxFilingStatus(id, status));
-
-ipcMain.handle('db:path', () => db.getDatabasePath());
-ipcMain.handle('ui:restoreFocus', () => {
-  restoreRendererFocus();
-  return true;
 });

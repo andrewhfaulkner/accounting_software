@@ -3,125 +3,69 @@ require('./bootstrap-vendor');
 const XLSX = require('xlsx');
 const db = require('./db');
 
-function money(value) {
-  return Math.round(Number(value || 0) * 100) / 100;
-}
-
-function sheetFromRows(rows) {
-  return XLSX.utils.json_to_sheet(rows);
+function sheet(rows) {
+  return XLSX.utils.json_to_sheet(rows.length ? rows : [{ note: 'No rows' }]);
 }
 
 async function exportToExcel(filePath) {
-  const expenses = db.listExpenses({});
-  const clients = db.listClients({});
-  const invoices = db.listInvoices({});
-  const history = db.listAllStatusHistory();
+  const year = new Date().getFullYear();
+  const wb = XLSX.utils.book_new();
+  const pl = db.profitAndLoss({ year });
+  const bs = db.balanceSheet({});
+  const tb = db.trialBalance({ year });
+  const tax = db.getTaxAccounting(year);
 
-  const workbook = XLSX.utils.book_new();
-
+  XLSX.utils.book_append_sheet(wb, sheet(db.listAccounts({ activeOnly: false })), 'Accounts');
+  XLSX.utils.book_append_sheet(wb, sheet(db.listCustomers()), 'Customers');
+  XLSX.utils.book_append_sheet(wb, sheet(db.listVendors()), 'Vendors');
+  XLSX.utils.book_append_sheet(wb, sheet(db.listInvoices()), 'Invoices');
+  XLSX.utils.book_append_sheet(wb, sheet(db.listExpenses()), 'Expenses');
   XLSX.utils.book_append_sheet(
-    workbook,
-    sheetFromRows(
-      clients.map((row) => ({
-        ID: row.id,
-        Name: row.name,
-        Stage: row.pipeline_stage,
-        Contact: row.contact,
-        Address: row.address,
-        Notes: row.notes,
-        'Open Follow-ups': row.open_followups || 0,
-      }))
+    wb,
+    sheet(
+      db.listJournalEntries().flatMap((e) =>
+        e.lines.map((l) => ({
+          entry_id: e.id,
+          entry_date: e.entry_date,
+          memo: e.memo,
+          account: `${l.account_code} ${l.account_name}`,
+          debit: l.debit,
+          credit: l.credit,
+        }))
+      )
     ),
-    'Clients'
+    'Journal'
   );
-
-  const followups = db.listOpenFollowups();
   XLSX.utils.book_append_sheet(
-    workbook,
-    sheetFromRows(
-      followups.map((row) => ({
-        ID: row.id,
-        'Client ID': row.client_id,
-        Client: row.client_name,
-        Title: row.title,
-        'Due Date': row.due_date,
-        Status: row.status,
-      }))
-    ),
-    'Open Follow-ups'
+    wb,
+    sheet([
+      { metric: 'Revenue', amount: pl.totalIncome },
+      { metric: 'COGS', amount: pl.totalCogs },
+      { metric: 'Expenses', amount: pl.totalExpenses },
+      { metric: 'Net income', amount: pl.netIncome },
+    ]),
+    'PL Summary'
   );
-
+  XLSX.utils.book_append_sheet(wb, sheet(tb.rows), 'Trial Balance');
   XLSX.utils.book_append_sheet(
-    workbook,
-    sheetFromRows(
-      expenses.map((row) => ({
-        ID: row.id,
-        Date: row.date,
-        Category: row.category,
-        Notes: row.notes,
-        Amount: money(row.amount),
-      }))
-    ),
-    'Expenses'
+    wb,
+    sheet([
+      { metric: 'Total assets', amount: bs.totalAssets },
+      { metric: 'Total liabilities', amount: bs.totalLiabilities },
+      { metric: 'Total equity', amount: bs.totalEquity },
+    ]),
+    'Balance Sheet'
   );
+  XLSX.utils.book_append_sheet(wb, sheet(tax.calendar), 'Compliance');
+  XLSX.utils.book_append_sheet(wb, sheet(tax.form1099), '1099 Watch');
+  XLSX.utils.book_append_sheet(wb, sheet(db.listAuditEvents({ limit: 500 })), 'Audit');
 
-  XLSX.utils.book_append_sheet(
-    workbook,
-    sheetFromRows(
-      invoices.map((row) => ({
-        ID: row.id,
-        'Issue Date': row.issue_date,
-        'Client ID': row.client_id,
-        Client: row.client_name,
-        Status: row.status,
-        Notes: row.notes,
-        Total: money(row.total),
-      }))
-    ),
-    'Invoices'
-  );
-
-  const lineRows = [];
-  invoices.forEach((invoice) => {
-    (invoice.items || []).forEach((item) => {
-      lineRows.push({
-        'Invoice ID': invoice.id,
-        Client: invoice.client_name,
-        Description: item.description,
-        Quantity: money(item.quantity),
-        'Unit Price': money(item.unit_price),
-        'Line Total': money(Number(item.quantity) * Number(item.unit_price)),
-      });
-    });
-  });
-  XLSX.utils.book_append_sheet(workbook, sheetFromRows(lineRows), 'Invoice Lines');
-
-  XLSX.utils.book_append_sheet(
-    workbook,
-    sheetFromRows(
-      history.map((row) => ({
-        'History ID': row.id,
-        'Invoice ID': row.invoice_id,
-        Client: row.client_name,
-        'From Status': row.from_status,
-        'To Status': row.to_status,
-        'Changed At': row.changed_at,
-        Reason: row.reason,
-      }))
-    ),
-    'Status History'
-  );
-
-  XLSX.writeFile(workbook, filePath);
-
+  XLSX.writeFile(wb, filePath);
   return {
-    ok: true,
     path: filePath,
-    clients: clients.length,
-    expenses: expenses.length,
-    invoices: invoices.length,
-    statusHistory: history.length,
-    dbPath: db.getDatabasePath(),
+    accounts: db.listAccounts({ activeOnly: false }).length,
+    invoices: db.listInvoices().length,
+    expenses: db.listExpenses().length,
   };
 }
 

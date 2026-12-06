@@ -1,0 +1,11 @@
+{
+  "customerId": 1,
+  "vendorId": 1,
+  "invoiceId": 1,
+  "invoiceTotal": 1082.5,
+  "expenseId": 1,
+  "netIncome": 750,
+  "hasPir": true,
+  "noCrmTables": true,
+  "ok": true
+}

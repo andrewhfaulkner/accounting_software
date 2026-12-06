@@ -1,28 +1,23 @@
 const fs = require('fs');
 const path = require('path');
 const initSqlJs = require('sql.js');
+const {
+  ENTITY_TYPES,
+  FRANCHISE,
+  SALES_TAX,
+  SELF_EMPLOYMENT,
+  ESTIMATED,
+  BPP,
+  UNEMPLOYMENT,
+  FORM_1099,
+  QBI,
+} = require('./tax-constants');
 
 let db = null;
 let dbPath = null;
 
-const ALLOWED_STATUSES = new Set(['draft', 'sent', 'paid']);
-const ALLOWED_PIPELINE = new Set([
-  'lead',
-  'qualified',
-  'proposal',
-  'active',
-  'won',
-  'lost',
-]);
-const ALLOWED_ACTIVITY_TYPES = new Set([
-  'note',
-  'call',
-  'email',
-  'meeting',
-  'status_change',
-  'followup',
-  'other',
-]);
+const ACCOUNT_TYPES = new Set(['asset', 'liability', 'equity', 'income', 'cogs', 'expense']);
+const INVOICE_STATUSES = new Set(['draft', 'sent', 'paid', 'void']);
 
 function rowsFrom(result) {
   if (!result.length) return [];
@@ -36,84 +31,116 @@ function rowsFrom(result) {
   });
 }
 
-function assertDbReady() {
-  if (!db || !dbPath) {
-    throw new Error('Database is not initialized');
-  }
-}
-
-function normalizeStatus(status) {
-  const value = String(status || 'draft').toLowerCase();
-  if (!ALLOWED_STATUSES.has(value)) {
-    throw new Error(`Invalid invoice status: ${status}`);
-  }
-  return value;
+function assertDb() {
+  if (!db || !dbPath) throw new Error('Database is not initialized');
 }
 
 function persist() {
-  assertDbReady();
-
-  const data = db.export();
-  const buffer = Buffer.from(data);
-  const dir = path.dirname(dbPath);
-  fs.mkdirSync(dir, { recursive: true });
-
+  assertDb();
+  const buffer = Buffer.from(db.export());
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const tempPath = `${dbPath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    fs.writeFileSync(tempPath, buffer);
-    fs.renameSync(tempPath, dbPath);
-  } catch (error) {
-    try {
-      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
-    } catch (_) {
-      // ignore cleanup failures
-    }
-    throw new Error(`Failed to persist SQLite database to disk: ${error.message}`);
-  }
-
-  const stats = fs.statSync(dbPath);
-  if (!stats.size) {
-    throw new Error('SQLite database file is empty after persist');
-  }
-
-  return { path: dbPath, bytes: stats.size };
+  fs.writeFileSync(tempPath, buffer);
+  fs.renameSync(tempPath, dbPath);
+  return { path: dbPath, bytes: buffer.length };
 }
 
-function columnNames(table) {
-  return rowsFrom(db.exec(`PRAGMA table_info(${table})`)).map((c) => c.name);
+function lastId() {
+  return rowsFrom(db.exec('SELECT last_insert_rowid() AS id'))[0].id;
 }
 
-function ensureColumn(table, column, ddlType) {
-  const cols = columnNames(table);
-  if (!cols.includes(column)) {
-    db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddlType}`);
-  }
+function money(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+function today() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function currentYear() {
+  return new Date().getFullYear();
+}
+
+function audit(entityType, entityId, action, detail = '') {
+  db.run(
+    `INSERT INTO audit_events (entity_type, entity_id, action, detail, created_at)
+     VALUES (?, ?, ?, ?, datetime('now'))`,
+    [entityType, entityId == null ? null : Number(entityId), action, String(detail || '')]
+  );
+}
+
+function seedChartOfAccounts() {
+  const existing = rowsFrom(db.exec('SELECT COUNT(*) AS c FROM accounts'))[0].c;
+  if (Number(existing) > 0) return;
+
+  const seed = [
+    ['1000', 'Cash', 'asset', 'balance_sheet', null],
+    ['1100', 'Accounts Receivable', 'asset', 'balance_sheet', null],
+    ['1200', 'Inventory', 'asset', 'balance_sheet', null],
+    ['2000', 'Accounts Payable', 'liability', 'balance_sheet', null],
+    ['2100', 'Sales Tax Payable', 'liability', 'balance_sheet', null],
+    ['3000', 'Owner Equity', 'equity', 'balance_sheet', null],
+    ['3100', 'Owner Draws', 'equity', 'balance_sheet', null],
+    ['4000', 'Sales / Service Revenue', 'income', 'schedule_c_1', null],
+    ['4100', 'Other Income', 'income', 'schedule_c_6', null],
+    ['5000', 'Cost of Goods Sold', 'cogs', 'schedule_c_4', null],
+    ['6000', 'Advertising', 'expense', 'schedule_c_8', null],
+    ['6100', 'Office Expense', 'expense', 'schedule_c_18', null],
+    ['6200', 'Software & Subscriptions', 'expense', 'schedule_c_18', null],
+    ['6300', 'Travel', 'expense', 'schedule_c_24a', null],
+    ['6400', 'Meals', 'expense', 'schedule_c_24b', null],
+    ['6500', 'Utilities', 'expense', 'schedule_c_25', null],
+    ['6600', 'Professional Fees', 'expense', 'schedule_c_17', null],
+    ['6700', 'Payroll Wages', 'expense', 'schedule_c_26', null],
+    ['6800', 'Payroll Taxes', 'expense', 'schedule_c_23', null],
+    ['6900', 'Other Expense', 'expense', 'schedule_c_27a', null],
+  ];
+
+  seed.forEach(([code, name, type, taxMap, parent]) => {
+    db.run(
+      `INSERT INTO accounts (code, name, account_type, tax_mapping, parent_id, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'))`,
+      [code, name, type, taxMap, parent]
+    );
+  });
+}
+
+function seedEntityProfile() {
+  const rows = rowsFrom(db.exec('SELECT COUNT(*) AS c FROM entity_profile'));
+  if (Number(rows[0].c) > 0) return;
+  db.run(
+    `INSERT INTO entity_profile
+      (id, legal_name, entity_type, tax_year, has_employees, sells_taxable_items, default_sales_tax_rate, has_ein, notes, updated_at)
+     VALUES (1, '', 'smllc_disregarded', ?, 0, 0, ?, 0, '', datetime('now'))`,
+    [currentYear(), SALES_TAX.stateRate]
+  );
 }
 
 function migrate() {
   db.run('PRAGMA foreign_keys = ON;');
 
   db.run(`
-    CREATE TABLE IF NOT EXISTS expenses (
+    CREATE TABLE IF NOT EXISTS accounts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      amount REAL NOT NULL,
-      date TEXT NOT NULL,
-      category TEXT NOT NULL DEFAULT 'General',
-      notes TEXT NOT NULL DEFAULT '',
+      code TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      account_type TEXT NOT NULL,
+      tax_mapping TEXT NOT NULL DEFAULT '',
+      parent_id INTEGER,
+      is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-      deleted_at TEXT
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
 
   db.run(`
-    CREATE TABLE IF NOT EXISTS clients (
+    CREATE TABLE IF NOT EXISTS customers (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
       contact TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
       address TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
-      pipeline_stage TEXT NOT NULL DEFAULT 'lead',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       deleted_at TEXT
@@ -121,54 +148,68 @@ function migrate() {
   `);
 
   db.run(`
-    CREATE TABLE IF NOT EXISTS client_notes (
+    CREATE TABLE IF NOT EXISTS vendors (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      client_id INTEGER NOT NULL,
-      body TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      deleted_at TEXT,
-      FOREIGN KEY (client_id) REFERENCES clients(id)
-    );
-  `);
-
-  db.run(`
-    CREATE TABLE IF NOT EXISTS client_followups (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      client_id INTEGER NOT NULL,
-      title TEXT NOT NULL,
-      due_date TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'open',
+      name TEXT NOT NULL,
+      contact TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      tin_on_file INTEGER NOT NULL DEFAULT 0,
+      is_1099 INTEGER NOT NULL DEFAULT 1,
+      notes TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-      completed_at TEXT,
-      deleted_at TEXT,
-      FOREIGN KEY (client_id) REFERENCES clients(id)
+      deleted_at TEXT
     );
   `);
 
   db.run(`
-    CREATE TABLE IF NOT EXISTS client_activities (
+    CREATE TABLE IF NOT EXISTS journal_entries (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      client_id INTEGER NOT NULL,
-      activity_type TEXT NOT NULL,
-      summary TEXT NOT NULL DEFAULT '',
+      entry_date TEXT NOT NULL,
+      memo TEXT NOT NULL DEFAULT '',
+      source_type TEXT NOT NULL DEFAULT 'manual',
+      source_id INTEGER,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (client_id) REFERENCES clients(id)
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      deleted_at TEXT
+    );
+  `);
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS journal_lines (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      entry_id INTEGER NOT NULL,
+      account_id INTEGER NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      debit REAL NOT NULL DEFAULT 0,
+      credit REAL NOT NULL DEFAULT 0,
+      FOREIGN KEY (entry_id) REFERENCES journal_entries(id),
+      FOREIGN KEY (account_id) REFERENCES accounts(id)
     );
   `);
 
   db.run(`
     CREATE TABLE IF NOT EXISTS invoices (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      client_id INTEGER,
-      client_name TEXT NOT NULL,
+      customer_id INTEGER,
+      customer_name TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'draft',
       issue_date TEXT NOT NULL,
+      due_date TEXT,
       notes TEXT NOT NULL DEFAULT '',
+      taxable INTEGER NOT NULL DEFAULT 0,
+      sales_tax_rate REAL NOT NULL DEFAULT 0,
+      sales_tax_amount REAL NOT NULL DEFAULT 0,
+      subtotal REAL NOT NULL DEFAULT 0,
+      total REAL NOT NULL DEFAULT 0,
+      revenue_account_id INTEGER,
+      journal_entry_id INTEGER,
+      payment_journal_entry_id INTEGER,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       deleted_at TEXT,
-      FOREIGN KEY (client_id) REFERENCES clients(id)
+      FOREIGN KEY (customer_id) REFERENCES customers(id)
     );
   `);
 
@@ -179,43 +220,37 @@ function migrate() {
       description TEXT NOT NULL,
       quantity REAL NOT NULL DEFAULT 1,
       unit_price REAL NOT NULL DEFAULT 0,
+      FOREIGN KEY (invoice_id) REFERENCES invoices(id)
+    );
+  `);
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS expenses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      amount REAL NOT NULL,
+      date TEXT NOT NULL,
+      account_id INTEGER,
+      vendor_id INTEGER,
+      category TEXT NOT NULL DEFAULT 'General',
+      notes TEXT NOT NULL DEFAULT '',
+      journal_entry_id INTEGER,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (invoice_id) REFERENCES invoices(id)
+      deleted_at TEXT,
+      FOREIGN KEY (account_id) REFERENCES accounts(id),
+      FOREIGN KEY (vendor_id) REFERENCES vendors(id)
     );
   `);
 
   db.run(`
-    CREATE TABLE IF NOT EXISTS invoice_status_history (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      invoice_id INTEGER NOT NULL,
-      from_status TEXT,
-      to_status TEXT NOT NULL,
-      changed_at TEXT NOT NULL DEFAULT (datetime('now')),
-      reason TEXT NOT NULL DEFAULT '',
-      FOREIGN KEY (invoice_id) REFERENCES invoices(id)
-    );
-  `);
-
-  db.run(`
-    CREATE TABLE IF NOT EXISTS invoice_audit_events (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      invoice_id INTEGER NOT NULL,
-      event_type TEXT NOT NULL,
-      detail TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (invoice_id) REFERENCES invoices(id)
-    );
-  `);
-
-  db.run(`
-    CREATE TABLE IF NOT EXISTS tax_profile (
+    CREATE TABLE IF NOT EXISTS entity_profile (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       legal_name TEXT NOT NULL DEFAULT '',
-      classification TEXT NOT NULL DEFAULT 'smllc_disregarded',
+      entity_type TEXT NOT NULL DEFAULT 'smllc_disregarded',
       tax_year INTEGER NOT NULL,
       has_employees INTEGER NOT NULL DEFAULT 0,
       sells_taxable_items INTEGER NOT NULL DEFAULT 0,
+      default_sales_tax_rate REAL NOT NULL DEFAULT 0.0625,
       has_ein INTEGER NOT NULL DEFAULT 0,
       notes TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -223,1047 +258,1164 @@ function migrate() {
   `);
 
   db.run(`
-    CREATE TABLE IF NOT EXISTS tax_filings (
+    CREATE TABLE IF NOT EXISTS compliance_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       tax_year INTEGER NOT NULL,
-      filing_key TEXT NOT NULL,
+      item_key TEXT NOT NULL,
       title TEXT NOT NULL,
       authority TEXT NOT NULL,
       due_date TEXT NOT NULL,
-      form_hint TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'open',
       completed_at TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-      UNIQUE(tax_year, filing_key)
+      UNIQUE(tax_year, item_key)
     );
   `);
 
-  ensureColumn('expenses', 'deleted_at', 'TEXT');
-  ensureColumn('invoices', 'deleted_at', 'TEXT');
-  ensureColumn('invoices', 'client_id', 'INTEGER');
-  ensureColumn('invoice_items', 'created_at', "TEXT NOT NULL DEFAULT ''");
-  ensureColumn('invoice_items', 'updated_at', "TEXT NOT NULL DEFAULT ''");
-  ensureColumn('clients', 'pipeline_stage', "TEXT NOT NULL DEFAULT 'lead'");
+  db.run(`
+    CREATE TABLE IF NOT EXISTS audit_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      entity_type TEXT NOT NULL,
+      entity_id INTEGER,
+      action TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
 
+  // Legacy tables may exist from earlier builds; leave them but unused.
+  seedChartOfAccounts();
+  seedEntityProfile();
   persist();
-}
-
-function normalizePipeline(stage) {
-  const value = String(stage || 'lead').toLowerCase();
-  if (!ALLOWED_PIPELINE.has(value)) {
-    throw new Error(`Invalid pipeline stage: ${stage}`);
-  }
-  return value;
-}
-
-function normalizeActivityType(type) {
-  const value = String(type || 'other').toLowerCase();
-  if (!ALLOWED_ACTIVITY_TYPES.has(value)) {
-    throw new Error(`Invalid activity type: ${type}`);
-  }
-  return value;
-}
-
-function recordClientActivity(clientId, activityType, summary = '') {
-  db.run(
-    `INSERT INTO client_activities (client_id, activity_type, summary, created_at)
-     VALUES ($client_id, $activity_type, $summary, datetime('now'))`,
-    {
-      $client_id: clientId,
-      $activity_type: normalizeActivityType(activityType),
-      $summary: String(summary || '').trim(),
-    }
-  );
 }
 
 async function initDatabase(userDataPath) {
   const SQL = await initSqlJs({
     locateFile: (file) => path.join(__dirname, '..', 'node_modules', 'sql.js', 'dist', file),
   });
-
-  dbPath = path.join(userDataPath, 'accounting.sqlite');
+  // New schema (double-entry + tax accounting). Keep separate from legacy CRM DB file.
+  dbPath = path.join(userDataPath, 'ledger-local.sqlite');
   fs.mkdirSync(userDataPath, { recursive: true });
-
   if (fs.existsSync(dbPath)) {
-    const fileBuffer = fs.readFileSync(dbPath);
-    db = new SQL.Database(fileBuffer);
+    db = new SQL.Database(fs.readFileSync(dbPath));
   } else {
     db = new SQL.Database();
   }
-
   migrate();
   return db;
-}
-
-function closeDatabase() {
-  if (db) {
-    persist();
-    db.close();
-  }
-  db = null;
 }
 
 function getDatabasePath() {
   return dbPath;
 }
 
-function lastInsertId() {
-  return db.exec('SELECT last_insert_rowid() AS id')[0].values[0][0];
+function accountByCode(code) {
+  const rows = rowsFrom(db.exec(`SELECT * FROM accounts WHERE code = '${String(code).replace(/'/g, '')}'`));
+  return rows[0] || null;
 }
 
-function listExpenses({ category = '', search = '' } = {}) {
-  assertDbReady();
-  let sql = 'SELECT * FROM expenses WHERE deleted_at IS NULL';
-  const params = {};
-
-  if (category) {
-    sql += ' AND category = $category';
-    params.$category = category;
-  }
-  if (search) {
-    sql += ' AND (notes LIKE $search OR category LIKE $search)';
-    params.$search = `%${search}%`;
-  }
-
-  sql += ' ORDER BY date DESC, id DESC';
-  const stmt = db.prepare(sql);
-  stmt.bind(params);
-  const rows = [];
-  while (stmt.step()) {
-    rows.push(stmt.getAsObject());
-  }
-  stmt.free();
-  return rows;
+function listAccounts({ activeOnly = true } = {}) {
+  assertDb();
+  const sql = activeOnly
+    ? `SELECT * FROM accounts WHERE is_active = 1 ORDER BY code`
+    : `SELECT * FROM accounts ORDER BY code`;
+  return rowsFrom(db.exec(sql));
 }
 
-function getExpenseCategories() {
-  assertDbReady();
-  const result = db.exec(
-    "SELECT DISTINCT category FROM expenses WHERE deleted_at IS NULL AND category <> '' ORDER BY category COLLATE NOCASE"
-  );
-  return rowsFrom(result).map((r) => r.category);
-}
-
-function createExpense({ amount, date, category, notes }) {
-  assertDbReady();
+function createAccount({ code, name, account_type, tax_mapping = '' }) {
+  assertDb();
+  if (!ACCOUNT_TYPES.has(account_type)) throw new Error(`Invalid account type: ${account_type}`);
   db.run(
-    `INSERT INTO expenses (amount, date, category, notes, created_at, updated_at, deleted_at)
-     VALUES ($amount, $date, $category, $notes, datetime('now'), datetime('now'), NULL)`,
-    {
-      $amount: Number(amount),
-      $date: date,
-      $category: category || 'General',
-      $notes: notes || '',
+    `INSERT INTO accounts (code, name, account_type, tax_mapping, is_active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 1, datetime('now'), datetime('now'))`,
+    [String(code).trim(), String(name).trim(), account_type, String(tax_mapping || '').trim()]
+  );
+  const id = lastId();
+  audit('account', id, 'created', `${code} ${name}`);
+  persist();
+  return rowsFrom(db.exec(`SELECT * FROM accounts WHERE id = ${id}`))[0];
+}
+
+function updateAccount(id, payload) {
+  assertDb();
+  const existing = rowsFrom(db.exec(`SELECT * FROM accounts WHERE id = ${Number(id)}`))[0];
+  if (!existing) throw new Error('Account not found');
+  const account_type = payload.account_type || existing.account_type;
+  if (!ACCOUNT_TYPES.has(account_type)) throw new Error(`Invalid account type: ${account_type}`);
+  db.run(
+    `UPDATE accounts SET code=?, name=?, account_type=?, tax_mapping=?, is_active=?, updated_at=datetime('now') WHERE id=?`,
+    [
+      String(payload.code ?? existing.code).trim(),
+      String(payload.name ?? existing.name).trim(),
+      account_type,
+      String(payload.tax_mapping ?? existing.tax_mapping).trim(),
+      payload.is_active === false || payload.is_active === 0 ? 0 : 1,
+      Number(id),
+    ]
+  );
+  audit('account', id, 'updated');
+  persist();
+  return rowsFrom(db.exec(`SELECT * FROM accounts WHERE id = ${Number(id)}`))[0];
+}
+
+function createJournalEntry({ entry_date, memo = '', source_type = 'manual', source_id = null, lines }) {
+  assertDb();
+  if (!Array.isArray(lines) || lines.length < 2) {
+    throw new Error('Journal entry needs at least two lines');
+  }
+  const normalized = lines.map((line) => ({
+    account_id: Number(line.account_id),
+    description: String(line.description || '').trim(),
+    debit: money(line.debit),
+    credit: money(line.credit),
+  }));
+  const debits = money(normalized.reduce((s, l) => s + l.debit, 0));
+  const credits = money(normalized.reduce((s, l) => s + l.credit, 0));
+  if (debits !== credits) {
+    throw new Error(`Entry unbalanced: debits ${debits} != credits ${credits}`);
+  }
+  if (debits === 0) throw new Error('Entry amount cannot be zero');
+
+  db.run(
+    `INSERT INTO journal_entries (entry_date, memo, source_type, source_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))`,
+    [entry_date || today(), String(memo || ''), source_type, source_id]
+  );
+  const entryId = lastId();
+  normalized.forEach((line) => {
+    db.run(
+      `INSERT INTO journal_lines (entry_id, account_id, description, debit, credit)
+       VALUES (?, ?, ?, ?, ?)`,
+      [entryId, line.account_id, line.description, line.debit, line.credit]
+    );
+  });
+  audit('journal', entryId, 'created', memo);
+  persist();
+  return getJournalEntry(entryId);
+}
+
+function getJournalEntry(id) {
+  assertDb();
+  const entry = rowsFrom(
+    db.exec(`SELECT * FROM journal_entries WHERE id = ${Number(id)} AND deleted_at IS NULL`)
+  )[0];
+  if (!entry) return null;
+  entry.lines = rowsFrom(
+    db.exec(
+      `SELECT jl.*, a.code AS account_code, a.name AS account_name
+       FROM journal_lines jl
+       JOIN accounts a ON a.id = jl.account_id
+       WHERE jl.entry_id = ${Number(id)}
+       ORDER BY jl.id`
+    )
+  );
+  return entry;
+}
+
+function listJournalEntries({ from = '', to = '' } = {}) {
+  assertDb();
+  let sql = `SELECT * FROM journal_entries WHERE deleted_at IS NULL`;
+  if (from) sql += ` AND entry_date >= '${String(from).replace(/'/g, '')}'`;
+  if (to) sql += ` AND entry_date <= '${String(to).replace(/'/g, '')}'`;
+  sql += ` ORDER BY entry_date DESC, id DESC`;
+  return rowsFrom(db.exec(sql)).map((entry) => {
+    entry.lines = rowsFrom(
+      db.exec(
+        `SELECT jl.*, a.code AS account_code, a.name AS account_name
+         FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
+         WHERE jl.entry_id = ${entry.id} ORDER BY jl.id`
+      )
+    );
+    entry.total = money(entry.lines.reduce((s, l) => s + Number(l.debit || 0), 0));
+    return entry;
+  });
+}
+
+function accountBalances({ from = '', to = '' } = {}) {
+  assertDb();
+  const accounts = listAccounts({ activeOnly: false });
+  return accounts.map((account) => {
+    let sql = `
+      SELECT COALESCE(SUM(jl.debit),0) AS debits, COALESCE(SUM(jl.credit),0) AS credits
+      FROM journal_lines jl
+      JOIN journal_entries je ON je.id = jl.entry_id
+      WHERE je.deleted_at IS NULL AND jl.account_id = ${account.id}`;
+    if (from) sql += ` AND je.entry_date >= '${String(from).replace(/'/g, '')}'`;
+    if (to) sql += ` AND je.entry_date <= '${String(to).replace(/'/g, '')}'`;
+    const row = rowsFrom(db.exec(sql))[0] || { debits: 0, credits: 0 };
+    const debits = money(row.debits);
+    const credits = money(row.credits);
+    let balance = 0;
+    if (account.account_type === 'asset' || account.account_type === 'expense' || account.account_type === 'cogs') {
+      balance = money(debits - credits);
+    } else {
+      balance = money(credits - debits);
     }
-  );
-  const id = lastInsertId();
-  persist();
-  return getExpense(id);
+    return { ...account, debits, credits, balance };
+  });
 }
 
-function getExpense(id, { includeDeleted = false } = {}) {
-  assertDbReady();
-  const sql = includeDeleted
-    ? 'SELECT * FROM expenses WHERE id = ?'
-    : 'SELECT * FROM expenses WHERE id = ? AND deleted_at IS NULL';
-  const stmt = db.prepare(sql);
-  stmt.bind([id]);
-  const row = stmt.step() ? stmt.getAsObject() : null;
-  stmt.free();
-  return row;
+function profitAndLoss({ year } = {}) {
+  const y = Number(year) || currentYear();
+  const from = `${y}-01-01`;
+  const to = `${y}-12-31`;
+  const balances = accountBalances({ from, to });
+  const income = balances.filter((a) => a.account_type === 'income');
+  const cogs = balances.filter((a) => a.account_type === 'cogs');
+  const expenses = balances.filter((a) => a.account_type === 'expense');
+  const totalIncome = money(income.reduce((s, a) => s + a.balance, 0));
+  const totalCogs = money(cogs.reduce((s, a) => s + a.balance, 0));
+  const totalExpenses = money(expenses.reduce((s, a) => s + a.balance, 0));
+  const grossProfit = money(totalIncome - totalCogs);
+  const netIncome = money(grossProfit - totalExpenses);
+  return { year: y, from, to, income, cogs, expenses, totalIncome, totalCogs, totalExpenses, grossProfit, netIncome };
 }
 
-function updateExpense(id, { amount, date, category, notes }) {
-  assertDbReady();
-  const existing = getExpense(id);
-  if (!existing) {
-    throw new Error(`Expense ${id} not found`);
-  }
-
-  db.run(
-    `UPDATE expenses
-     SET amount = $amount,
-         date = $date,
-         category = $category,
-         notes = $notes,
-         updated_at = datetime('now')
-     WHERE id = $id AND deleted_at IS NULL`,
-    {
-      $id: id,
-      $amount: Number(amount),
-      $date: date,
-      $category: category || 'General',
-      $notes: notes || '',
-    }
-  );
-  persist();
-  return getExpense(id);
-}
-
-function deleteExpense(id) {
-  assertDbReady();
-  db.run(
-    `UPDATE expenses
-     SET deleted_at = datetime('now'),
-         updated_at = datetime('now')
-     WHERE id = ? AND deleted_at IS NULL`,
-    [id]
-  );
-  persist();
-  return { ok: true, softDeleted: true };
-}
-
-function listClientNotes(clientId) {
-  const stmt = db.prepare(
-    `SELECT * FROM client_notes
-     WHERE client_id = ? AND deleted_at IS NULL
-     ORDER BY created_at DESC, id DESC`
-  );
-  stmt.bind([clientId]);
-  const rows = [];
-  while (stmt.step()) {
-    rows.push(stmt.getAsObject());
-  }
-  stmt.free();
-  return rows;
-}
-
-function listClientFollowups(clientId, { includeDone = true } = {}) {
-  let sql =
-    'SELECT * FROM client_followups WHERE client_id = ? AND deleted_at IS NULL';
-  if (!includeDone) {
-    sql += " AND status = 'open'";
-  }
-  sql += ' ORDER BY due_date ASC, id ASC';
-  const stmt = db.prepare(sql);
-  stmt.bind([clientId]);
-  const rows = [];
-  while (stmt.step()) {
-    rows.push(stmt.getAsObject());
-  }
-  stmt.free();
-  return rows;
-}
-
-function listClientActivities(clientId) {
-  const stmt = db.prepare(
-    `SELECT * FROM client_activities
-     WHERE client_id = ?
-     ORDER BY created_at DESC, id DESC`
-  );
-  stmt.bind([clientId]);
-  const rows = [];
-  while (stmt.step()) {
-    rows.push(stmt.getAsObject());
-  }
-  stmt.free();
-  return rows;
-}
-
-function attachClientCrm(client) {
-  if (!client) return null;
+function balanceSheet({ asOf } = {}) {
+  const to = asOf || today();
+  const balances = accountBalances({ to });
+  const assets = balances.filter((a) => a.account_type === 'asset');
+  const liabilities = balances.filter((a) => a.account_type === 'liability');
+  const equity = balances.filter((a) => a.account_type === 'equity');
+  const pl = profitAndLoss({ year: Number(to.slice(0, 4)) });
+  const totalAssets = money(assets.reduce((s, a) => s + a.balance, 0));
+  const totalLiabilities = money(liabilities.reduce((s, a) => s + a.balance, 0));
+  const equitySubtotal = money(equity.reduce((s, a) => s + a.balance, 0));
+  const totalEquity = money(equitySubtotal + pl.netIncome);
   return {
-    ...client,
-    notes_timeline: listClientNotes(client.id),
-    followups: listClientFollowups(client.id),
-    activities: listClientActivities(client.id),
-    open_followups: listClientFollowups(client.id, { includeDone: false }).length,
+    asOf: to,
+    assets,
+    liabilities,
+    equity,
+    retainedEarningsYtd: pl.netIncome,
+    totalAssets,
+    totalLiabilities,
+    totalEquity,
+    balanced: money(totalAssets) === money(totalLiabilities + totalEquity),
   };
 }
 
-function listClients({ search = '', pipeline_stage = '' } = {}) {
-  assertDbReady();
-  let sql = 'SELECT * FROM clients WHERE deleted_at IS NULL';
-  const params = {};
-  if (pipeline_stage) {
-    sql += ' AND pipeline_stage = $pipeline_stage';
-    params.$pipeline_stage = normalizePipeline(pipeline_stage);
-  }
+function trialBalance({ year } = {}) {
+  const y = Number(year) || currentYear();
+  const rows = accountBalances({ from: `${y}-01-01`, to: `${y}-12-31` }).filter(
+    (a) => a.debits || a.credits
+  );
+  return {
+    year: y,
+    rows,
+    totalDebits: money(rows.reduce((s, a) => s + a.debits, 0)),
+    totalCredits: money(rows.reduce((s, a) => s + a.credits, 0)),
+  };
+}
+
+function cashFlowSimple({ year } = {}) {
+  const pl = profitAndLoss({ year });
+  const cash = accountByCode('1000');
+  const cashBal = cash
+    ? accountBalances({ from: `${pl.year}-01-01`, to: `${pl.year}-12-31` }).find((a) => a.id === cash.id)
+    : null;
+  return {
+    year: pl.year,
+    netIncome: pl.netIncome,
+    cashChange: cashBal ? money(cashBal.debits - cashBal.credits) : 0,
+    note: 'Simplified cash view from Cash account activity and net income (not a full SCF).',
+  };
+}
+
+function listCustomers({ search = '' } = {}) {
+  assertDb();
+  let sql = `SELECT * FROM customers WHERE deleted_at IS NULL`;
   if (search) {
-    sql +=
-      ' AND (name LIKE $search OR contact LIKE $search OR address LIKE $search OR notes LIKE $search)';
-    params.$search = `%${search}%`;
+    const q = String(search).replace(/'/g, "''").toLowerCase();
+    sql += ` AND (lower(name) LIKE '%${q}%' OR lower(contact) LIKE '%${q}%' OR lower(email) LIKE '%${q}%')`;
   }
-  sql += ' ORDER BY name COLLATE NOCASE ASC, id ASC';
-  const stmt = db.prepare(sql);
-  stmt.bind(params);
-  const rows = [];
-  while (stmt.step()) {
-    rows.push(stmt.getAsObject());
+  sql += ` ORDER BY name COLLATE NOCASE`;
+  return rowsFrom(db.exec(sql));
+}
+
+function getCustomer(id) {
+  assertDb();
+  return rowsFrom(db.exec(`SELECT * FROM customers WHERE id = ${Number(id)} AND deleted_at IS NULL`))[0] || null;
+}
+
+function createCustomer(payload) {
+  assertDb();
+  db.run(
+    `INSERT INTO customers (name, contact, email, address, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+    [
+      String(payload.name || '').trim(),
+      String(payload.contact || '').trim(),
+      String(payload.email || '').trim(),
+      String(payload.address || '').trim(),
+      String(payload.notes || '').trim(),
+    ]
+  );
+  const id = lastId();
+  audit('customer', id, 'created');
+  persist();
+  return getCustomer(id);
+}
+
+function updateCustomer(id, payload) {
+  assertDb();
+  const existing = getCustomer(id);
+  if (!existing) throw new Error('Customer not found');
+  db.run(
+    `UPDATE customers SET name=?, contact=?, email=?, address=?, notes=?, updated_at=datetime('now') WHERE id=?`,
+    [
+      String(payload.name ?? existing.name).trim(),
+      String(payload.contact ?? existing.contact).trim(),
+      String(payload.email ?? existing.email).trim(),
+      String(payload.address ?? existing.address).trim(),
+      String(payload.notes ?? existing.notes).trim(),
+      Number(id),
+    ]
+  );
+  audit('customer', id, 'updated');
+  persist();
+  return getCustomer(id);
+}
+
+function deleteCustomer(id) {
+  assertDb();
+  db.run(`UPDATE customers SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE id=?`, [
+    Number(id),
+  ]);
+  audit('customer', id, 'deleted');
+  persist();
+  return { ok: true };
+}
+
+function listVendors({ search = '' } = {}) {
+  assertDb();
+  let sql = `SELECT * FROM vendors WHERE deleted_at IS NULL`;
+  if (search) {
+    const q = String(search).replace(/'/g, "''").toLowerCase();
+    sql += ` AND (lower(name) LIKE '%${q}%' OR lower(contact) LIKE '%${q}%')`;
   }
-  stmt.free();
-  return rows.map((row) => ({
-    ...row,
-    open_followups: listClientFollowups(row.id, { includeDone: false }).length,
+  sql += ` ORDER BY name COLLATE NOCASE`;
+  return rowsFrom(db.exec(sql)).map((v) => ({
+    ...v,
+    tin_on_file: Number(v.tin_on_file) === 1,
+    is_1099: Number(v.is_1099) === 1,
   }));
 }
 
-function getClient(id, { includeDeleted = false, withCrm = false } = {}) {
-  assertDbReady();
-  const sql = includeDeleted
-    ? 'SELECT * FROM clients WHERE id = ?'
-    : 'SELECT * FROM clients WHERE id = ? AND deleted_at IS NULL';
-  const stmt = db.prepare(sql);
-  stmt.bind([id]);
-  const row = stmt.step() ? stmt.getAsObject() : null;
-  stmt.free();
-  if (!row) return null;
-  return withCrm ? attachClientCrm(row) : row;
+function getVendor(id) {
+  assertDb();
+  const v = rowsFrom(db.exec(`SELECT * FROM vendors WHERE id = ${Number(id)} AND deleted_at IS NULL`))[0];
+  if (!v) return null;
+  return { ...v, tin_on_file: Number(v.tin_on_file) === 1, is_1099: Number(v.is_1099) === 1 };
 }
 
-function createClient({ name, contact, address, notes, pipeline_stage }) {
-  assertDbReady();
-  const trimmedName = String(name || '').trim();
-  if (!trimmedName) {
-    throw new Error('Client name is required');
-  }
-  const stage = normalizePipeline(pipeline_stage || 'lead');
-
+function createVendor(payload) {
+  assertDb();
   db.run(
-    `INSERT INTO clients (
-       name, contact, address, notes, pipeline_stage, created_at, updated_at, deleted_at
-     ) VALUES (
-       $name, $contact, $address, $notes, $pipeline_stage, datetime('now'), datetime('now'), NULL
-     )`,
-    {
-      $name: trimmedName,
-      $contact: String(contact || '').trim(),
-      $address: String(address || '').trim(),
-      $notes: String(notes || '').trim(),
-      $pipeline_stage: stage,
-    }
+    `INSERT INTO vendors (name, contact, email, address, tin_on_file, is_1099, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+    [
+      String(payload.name || '').trim(),
+      String(payload.contact || '').trim(),
+      String(payload.email || '').trim(),
+      String(payload.address || '').trim(),
+      payload.tin_on_file ? 1 : 0,
+      payload.is_1099 === false ? 0 : 1,
+      String(payload.notes || '').trim(),
+    ]
   );
-  const id = lastInsertId();
-  recordClientActivity(id, 'status_change', `Client created in pipeline stage ${stage}`);
-  if (String(notes || '').trim()) {
-    db.run(
-      `INSERT INTO client_notes (client_id, body, created_at, deleted_at)
-       VALUES (?, ?, datetime('now'), NULL)`,
-      [id, String(notes).trim()]
-    );
-    recordClientActivity(id, 'note', 'Initial onboarding note added');
-  }
+  const id = lastId();
+  audit('vendor', id, 'created');
   persist();
-  return getClient(id, { withCrm: true });
+  return getVendor(id);
 }
 
-function updateClient(id, { name, contact, address, notes, pipeline_stage }) {
-  assertDbReady();
-  const existing = getClient(id);
-  if (!existing) {
-    throw new Error(`Client ${id} not found`);
-  }
-
-  const trimmedName = String(name || '').trim();
-  if (!trimmedName) {
-    throw new Error('Client name is required');
-  }
-  const stage = normalizePipeline(pipeline_stage || existing.pipeline_stage || 'lead');
-
+function updateVendor(id, payload) {
+  assertDb();
+  const existing = getVendor(id);
+  if (!existing) throw new Error('Vendor not found');
   db.run(
-    `UPDATE clients
-     SET name = $name,
-         contact = $contact,
-         address = $address,
-         notes = $notes,
-         pipeline_stage = $pipeline_stage,
-         updated_at = datetime('now')
-     WHERE id = $id AND deleted_at IS NULL`,
-    {
-      $id: id,
-      $name: trimmedName,
-      $contact: String(contact || '').trim(),
-      $address: String(address || '').trim(),
-      $notes: String(notes || '').trim(),
-      $pipeline_stage: stage,
-    }
+    `UPDATE vendors SET name=?, contact=?, email=?, address=?, tin_on_file=?, is_1099=?, notes=?, updated_at=datetime('now') WHERE id=?`,
+    [
+      String(payload.name ?? existing.name).trim(),
+      String(payload.contact ?? existing.contact).trim(),
+      String(payload.email ?? existing.email).trim(),
+      String(payload.address ?? existing.address).trim(),
+      payload.tin_on_file ? 1 : 0,
+      payload.is_1099 === false ? 0 : 1,
+      String(payload.notes ?? existing.notes).trim(),
+      Number(id),
+    ]
   );
-
-  if ((existing.pipeline_stage || 'lead') !== stage) {
-    recordClientActivity(
-      id,
-      'status_change',
-      `Pipeline ${existing.pipeline_stage || 'lead'} → ${stage}`
-    );
-  }
-  recordClientActivity(id, 'other', 'Client profile updated');
+  audit('vendor', id, 'updated');
   persist();
-  return getClient(id, { withCrm: true });
+  return getVendor(id);
 }
 
-function deleteClient(id) {
-  assertDbReady();
-  recordClientActivity(id, 'other', 'Client soft-deleted');
-  db.run(
-    `UPDATE clients
-     SET deleted_at = datetime('now'),
-         updated_at = datetime('now')
-     WHERE id = ? AND deleted_at IS NULL`,
-    [id]
-  );
+function deleteVendor(id) {
+  assertDb();
+  db.run(`UPDATE vendors SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE id=?`, [Number(id)]);
+  audit('vendor', id, 'deleted');
   persist();
-  return { ok: true, softDeleted: true };
+  return { ok: true };
 }
 
-function addClientNote(clientId, body) {
-  assertDbReady();
-  const client = getClient(clientId);
-  if (!client) throw new Error('Client not found');
-  const text = String(body || '').trim();
-  if (!text) throw new Error('Note body is required');
-
-  db.run(
-    `INSERT INTO client_notes (client_id, body, created_at, deleted_at)
-     VALUES (?, ?, datetime('now'), NULL)`,
-    [clientId, text]
-  );
-  const id = lastInsertId();
-  recordClientActivity(clientId, 'note', text.slice(0, 120));
-  persist();
-  return listClientNotes(clientId).find((row) => row.id === id);
+function vendorPayTotals(year) {
+  const y = Number(year) || currentYear();
+  return rowsFrom(
+    db.exec(
+      `SELECT v.id, v.name, v.is_1099, v.tin_on_file,
+              COALESCE(SUM(e.amount),0) AS paid
+       FROM vendors v
+       LEFT JOIN expenses e ON e.vendor_id = v.id AND e.deleted_at IS NULL
+         AND substr(e.date,1,4) = '${y}'
+       WHERE v.deleted_at IS NULL
+       GROUP BY v.id
+       ORDER BY paid DESC, v.name COLLATE NOCASE`
+    )
+  ).map((row) => ({
+    ...row,
+    is_1099: Number(row.is_1099) === 1,
+    tin_on_file: Number(row.tin_on_file) === 1,
+    paid: money(row.paid),
+    over1099Threshold: Number(row.is_1099) === 1 && money(row.paid) >= FORM_1099.necThreshold,
+  }));
 }
 
-function addClientFollowup(clientId, { title, due_date }) {
-  assertDbReady();
-  const client = getClient(clientId);
-  if (!client) throw new Error('Client not found');
-  const trimmed = String(title || '').trim();
-  if (!trimmed) throw new Error('Follow-up title is required');
-  if (!due_date) throw new Error('Follow-up due date is required');
-
-  db.run(
-    `INSERT INTO client_followups (
-       client_id, title, due_date, status, created_at, updated_at, completed_at, deleted_at
-     ) VALUES (
-       ?, ?, ?, 'open', datetime('now'), datetime('now'), NULL, NULL
-     )`,
-    [clientId, trimmed, due_date]
-  );
-  const id = lastInsertId();
-  recordClientActivity(clientId, 'followup', `Follow-up scheduled: ${trimmed} (${due_date})`);
-  persist();
-  return listClientFollowups(clientId).find((row) => row.id === id);
-}
-
-function completeClientFollowup(followupId) {
-  assertDbReady();
-  const stmt = db.prepare(
-    'SELECT * FROM client_followups WHERE id = ? AND deleted_at IS NULL'
-  );
-  stmt.bind([followupId]);
-  const row = stmt.step() ? stmt.getAsObject() : null;
-  stmt.free();
-  if (!row) throw new Error('Follow-up not found');
-
-  db.run(
-    `UPDATE client_followups
-     SET status = 'done',
-         completed_at = datetime('now'),
-         updated_at = datetime('now')
-     WHERE id = ?`,
-    [followupId]
-  );
-  recordClientActivity(row.client_id, 'followup', `Follow-up completed: ${row.title}`);
-  persist();
-  return listClientFollowups(row.client_id).find((item) => item.id === followupId);
-}
-
-function addClientActivity(clientId, { activity_type, summary }) {
-  assertDbReady();
-  const client = getClient(clientId);
-  if (!client) throw new Error('Client not found');
-  recordClientActivity(clientId, activity_type || 'other', summary || '');
-  persist();
-  return listClientActivities(clientId)[0];
-}
-
-function getClientCrm(clientId) {
-  return getClient(clientId, { withCrm: true });
-}
-
-function listOpenFollowups() {
-  assertDbReady();
-  const result = db.exec(
-    `SELECT f.*, c.name AS client_name
-     FROM client_followups f
-     JOIN clients c ON c.id = f.client_id
-     WHERE f.deleted_at IS NULL
-       AND f.status = 'open'
-       AND c.deleted_at IS NULL
-     ORDER BY f.due_date ASC, f.id ASC`
-  );
-  return rowsFrom(result);
-}
-
-function resolveInvoiceClient({ client_id, client_name }) {
-  let clientId = client_id ? Number(client_id) : null;
-  let clientName = String(client_name || '').trim();
-  let client = null;
-
-  if (clientId) {
-    client = getClient(clientId);
-    if (!client) {
-      throw new Error(`Saved client ${clientId} not found`);
-    }
-    clientName = client.name;
-  } else if (clientName) {
-    // Keep free-text fallback for legacy invoices, but prefer saved clients when chosen.
-    clientId = null;
-  } else {
-    throw new Error('Select a saved client or enter a client name');
-  }
-
-  return { client_id: clientId, client_name: clientName, client };
-}
-
-function listStatusHistory(invoiceId) {
-  const stmt = db.prepare(
-    `SELECT * FROM invoice_status_history
-     WHERE invoice_id = ?
-     ORDER BY changed_at ASC, id ASC`
-  );
-  stmt.bind([invoiceId]);
-  const rows = [];
-  while (stmt.step()) {
-    rows.push(stmt.getAsObject());
-  }
-  stmt.free();
-  return rows;
-}
-
-function listAuditEvents(invoiceId) {
-  const stmt = db.prepare(
-    `SELECT * FROM invoice_audit_events
-     WHERE invoice_id = ?
-     ORDER BY created_at ASC, id ASC`
-  );
-  stmt.bind([invoiceId]);
-  const rows = [];
-  while (stmt.step()) {
-    rows.push(stmt.getAsObject());
-  }
-  stmt.free();
-  return rows;
-}
-
-function recordStatusChange(invoiceId, fromStatus, toStatus, reason = '') {
-  db.run(
-    `INSERT INTO invoice_status_history (invoice_id, from_status, to_status, changed_at, reason)
-     VALUES ($invoice_id, $from_status, $to_status, datetime('now'), $reason)`,
-    {
-      $invoice_id: invoiceId,
-      $from_status: fromStatus,
-      $to_status: toStatus,
-      $reason: reason || '',
-    }
-  );
-}
-
-function recordAuditEvent(invoiceId, eventType, detail = '') {
-  db.run(
-    `INSERT INTO invoice_audit_events (invoice_id, event_type, detail, created_at)
-     VALUES ($invoice_id, $event_type, $detail, datetime('now'))`,
-    {
-      $invoice_id: invoiceId,
-      $event_type: eventType,
-      $detail: detail || '',
-    }
-  );
-}
-
-function attachItems(invoice) {
+function getInvoice(id) {
+  assertDb();
+  const invoice = rowsFrom(
+    db.exec(`SELECT * FROM invoices WHERE id = ${Number(id)} AND deleted_at IS NULL`)
+  )[0];
   if (!invoice) return null;
-  const stmt = db.prepare(
-    'SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY id ASC'
+  invoice.items = rowsFrom(
+    db.exec(`SELECT * FROM invoice_items WHERE invoice_id = ${Number(id)} ORDER BY id`)
   );
-  stmt.bind([invoice.id]);
-  const items = [];
-  while (stmt.step()) {
-    items.push(stmt.getAsObject());
-  }
-  stmt.free();
-
-  const total = items.reduce(
-    (sum, item) => sum + Number(item.quantity) * Number(item.unit_price),
-    0
-  );
-
-  const client = invoice.client_id ? getClient(invoice.client_id, { includeDeleted: true }) : null;
-
-  return {
-    ...invoice,
-    client,
-    items,
-    total: Math.round(total * 100) / 100,
-    status_history: listStatusHistory(invoice.id),
-    audit_events: listAuditEvents(invoice.id),
-  };
-}
-
-function getInvoice(id, { includeDeleted = false } = {}) {
-  assertDbReady();
-  const sql = includeDeleted
-    ? 'SELECT * FROM invoices WHERE id = ?'
-    : 'SELECT * FROM invoices WHERE id = ? AND deleted_at IS NULL';
-  const stmt = db.prepare(sql);
-  stmt.bind([id]);
-  const row = stmt.step() ? stmt.getAsObject() : null;
-  stmt.free();
-  return attachItems(row);
+  invoice.taxable = Number(invoice.taxable) === 1;
+  return invoice;
 }
 
 function listInvoices({ status = '', search = '' } = {}) {
-  assertDbReady();
-  let sql = 'SELECT * FROM invoices WHERE deleted_at IS NULL';
-  const params = {};
-
-  if (status) {
-    sql += ' AND status = $status';
-    params.$status = status;
-  }
+  assertDb();
+  let sql = `SELECT * FROM invoices WHERE deleted_at IS NULL`;
+  if (status) sql += ` AND status = '${String(status).replace(/'/g, '')}'`;
   if (search) {
-    sql += ' AND (client_name LIKE $search OR notes LIKE $search)';
-    params.$search = `%${search}%`;
+    const q = String(search).replace(/'/g, "''").toLowerCase();
+    sql += ` AND (lower(customer_name) LIKE '%${q}%' OR lower(notes) LIKE '%${q}%')`;
   }
-
-  sql += ' ORDER BY issue_date DESC, id DESC';
-  const stmt = db.prepare(sql);
-  stmt.bind(params);
-  const invoices = [];
-  while (stmt.step()) {
-    invoices.push(stmt.getAsObject());
-  }
-  stmt.free();
-  return invoices.map(attachItems);
-}
-
-function listAllStatusHistory() {
-  assertDbReady();
-  const result = db.exec(
-    `SELECT h.*, i.client_name, i.deleted_at AS invoice_deleted_at
-     FROM invoice_status_history h
-     LEFT JOIN invoices i ON i.id = h.invoice_id
-     ORDER BY h.changed_at ASC, h.id ASC`
-  );
-  return rowsFrom(result);
+  sql += ` ORDER BY issue_date DESC, id DESC`;
+  return rowsFrom(db.exec(sql)).map((inv) => ({ ...inv, taxable: Number(inv.taxable) === 1 }));
 }
 
 function replaceInvoiceItems(invoiceId, items) {
-  db.run('DELETE FROM invoice_items WHERE invoice_id = ?', [invoiceId]);
+  db.run(`DELETE FROM invoice_items WHERE invoice_id = ?`, [invoiceId]);
   (items || []).forEach((item) => {
     db.run(
-      `INSERT INTO invoice_items (
-         invoice_id, description, quantity, unit_price, created_at, updated_at
-       ) VALUES (
-         $invoice_id, $description, $quantity, $unit_price, datetime('now'), datetime('now')
-       )`,
-      {
-        $invoice_id: invoiceId,
-        $description: item.description || '',
-        $quantity: Number(item.quantity) || 0,
-        $unit_price: Number(item.unit_price) || 0,
-      }
+      `INSERT INTO invoice_items (invoice_id, description, quantity, unit_price) VALUES (?, ?, ?, ?)`,
+      [
+        invoiceId,
+        String(item.description || '').trim(),
+        Number(item.quantity) || 0,
+        Number(item.unit_price) || 0,
+      ]
     );
   });
 }
 
-function createInvoice({ client_id, client_name, status, issue_date, notes, items }) {
-  assertDbReady();
-  const normalizedStatus = normalizeStatus(status);
-  const resolved = resolveInvoiceClient({ client_id, client_name });
+function computeInvoiceTotals(items, taxable, rate) {
+  const subtotal = money(
+    (items || []).reduce((s, item) => s + Number(item.quantity || 0) * Number(item.unit_price || 0), 0)
+  );
+  const sales_tax_rate = taxable ? Math.round((Number(rate) || 0) * 10000) / 10000 : 0;
+  const sales_tax_amount = taxable ? money(subtotal * sales_tax_rate) : 0;
+  return { subtotal, sales_tax_rate, sales_tax_amount, total: money(subtotal + sales_tax_amount) };
+}
+
+function postInvoiceJournal(invoice) {
+  const revenue =
+    invoice.revenue_account_id ||
+    accountByCode('4000')?.id;
+  const ar = accountByCode('1100')?.id;
+  const taxPayable = accountByCode('2100')?.id;
+  if (!revenue || !ar) throw new Error('Required AR/Revenue accounts missing');
+
+  const lines = [
+    { account_id: ar, description: `Invoice #${invoice.id}`, debit: invoice.total, credit: 0 },
+    { account_id: revenue, description: `Invoice #${invoice.id} revenue`, debit: 0, credit: invoice.subtotal },
+  ];
+  if (invoice.sales_tax_amount > 0) {
+    if (!taxPayable) throw new Error('Sales Tax Payable account missing');
+    lines.push({
+      account_id: taxPayable,
+      description: `Invoice #${invoice.id} sales tax`,
+      debit: 0,
+      credit: invoice.sales_tax_amount,
+    });
+  }
+  return createJournalEntry({
+    entry_date: invoice.issue_date,
+    memo: `Invoice #${invoice.id} ${invoice.customer_name}`,
+    source_type: 'invoice',
+    source_id: invoice.id,
+    lines,
+  });
+}
+
+function postInvoicePayment(invoice) {
+  const ar = accountByCode('1100')?.id;
+  const cash = accountByCode('1000')?.id;
+  if (!ar || !cash) throw new Error('Required Cash/AR accounts missing');
+  return createJournalEntry({
+    entry_date: today(),
+    memo: `Payment Invoice #${invoice.id}`,
+    source_type: 'invoice_payment',
+    source_id: invoice.id,
+    lines: [
+      { account_id: cash, description: `Payment Invoice #${invoice.id}`, debit: invoice.total, credit: 0 },
+      { account_id: ar, description: `Payment Invoice #${invoice.id}`, debit: 0, credit: invoice.total },
+    ],
+  });
+}
+
+function createInvoice(payload) {
+  assertDb();
+  const status = String(payload.status || 'draft').toLowerCase();
+  if (!INVOICE_STATUSES.has(status)) throw new Error(`Invalid status: ${status}`);
+  let customer_name = String(payload.customer_name || '').trim();
+  let customer_id = payload.customer_id ? Number(payload.customer_id) : null;
+  if (customer_id) {
+    const customer = getCustomer(customer_id);
+    if (!customer) throw new Error('Customer not found');
+    customer_name = customer.name;
+  }
+  if (!customer_name) throw new Error('Customer is required');
+
+  const profile = getEntityProfile();
+  const taxable = !!payload.taxable;
+  const rate = taxable
+    ? Number(payload.sales_tax_rate != null ? payload.sales_tax_rate : profile.default_sales_tax_rate)
+    : 0;
+  const items = payload.items || [];
+  const totals = computeInvoiceTotals(items, taxable, rate);
+  const revenue = accountByCode('4000');
 
   db.run(
-    `INSERT INTO invoices (client_id, client_name, status, issue_date, notes, created_at, updated_at, deleted_at)
-     VALUES ($client_id, $client_name, $status, $issue_date, $notes, datetime('now'), datetime('now'), NULL)`,
-    {
-      $client_id: resolved.client_id,
-      $client_name: resolved.client_name,
-      $status: normalizedStatus,
-      $issue_date: issue_date,
-      $notes: notes || '',
-    }
+    `INSERT INTO invoices
+      (customer_id, customer_name, status, issue_date, due_date, notes, taxable, sales_tax_rate, sales_tax_amount,
+       subtotal, total, revenue_account_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+    [
+      customer_id,
+      customer_name,
+      status,
+      payload.issue_date || today(),
+      payload.due_date || null,
+      String(payload.notes || '').trim(),
+      taxable ? 1 : 0,
+      totals.sales_tax_rate,
+      totals.sales_tax_amount,
+      totals.subtotal,
+      totals.total,
+      revenue?.id || null,
+    ]
   );
-  const id = lastInsertId();
+  const id = lastId();
   replaceInvoiceItems(id, items);
-  recordStatusChange(id, null, normalizedStatus, 'invoice_created');
-  recordAuditEvent(
-    id,
-    'created',
-    `Invoice created with status ${normalizedStatus}; client_id=${resolved.client_id || 'none'}`
-  );
+  let invoice = getInvoice(id);
+
+  if (status === 'sent' || status === 'paid') {
+    const entry = postInvoiceJournal(invoice);
+    db.run(`UPDATE invoices SET journal_entry_id=? WHERE id=?`, [entry.id, id]);
+  }
+  if (status === 'paid') {
+    invoice = getInvoice(id);
+    const pay = postInvoicePayment(invoice);
+    db.run(`UPDATE invoices SET payment_journal_entry_id=? WHERE id=?`, [pay.id, id]);
+  }
+
+  audit('invoice', id, 'created', status);
   persist();
   return getInvoice(id);
 }
 
-function updateInvoice(id, { client_id, client_name, status, issue_date, notes, items }) {
-  assertDbReady();
+function updateInvoice(id, payload) {
+  assertDb();
   const existing = getInvoice(id);
-  if (!existing) {
-    throw new Error(`Invoice ${id} not found`);
+  if (!existing) throw new Error('Invoice not found');
+  if (existing.journal_entry_id) {
+    throw new Error('Posted invoices cannot be edited. Void and recreate if needed.');
+  }
+  const status = String(payload.status || existing.status).toLowerCase();
+  if (!INVOICE_STATUSES.has(status)) throw new Error(`Invalid status: ${status}`);
+
+  let customer_name = String(payload.customer_name ?? existing.customer_name).trim();
+  let customer_id =
+    payload.customer_id != null ? Number(payload.customer_id) || null : existing.customer_id;
+  if (customer_id) {
+    const customer = getCustomer(customer_id);
+    if (!customer) throw new Error('Customer not found');
+    customer_name = customer.name;
   }
 
-  const normalizedStatus = normalizeStatus(status);
-  const resolved = resolveInvoiceClient({ client_id, client_name });
+  const profile = getEntityProfile();
+  const taxable = payload.taxable != null ? !!payload.taxable : existing.taxable;
+  const rate = taxable
+    ? Number(
+        payload.sales_tax_rate != null ? payload.sales_tax_rate : existing.sales_tax_rate || profile.default_sales_tax_rate
+      )
+    : 0;
+  const items = payload.items || existing.items;
+  const totals = computeInvoiceTotals(items, taxable, rate);
+
   db.run(
-    `UPDATE invoices
-     SET client_id = $client_id,
-         client_name = $client_name,
-         status = $status,
-         issue_date = $issue_date,
-         notes = $notes,
-         updated_at = datetime('now')
-     WHERE id = $id AND deleted_at IS NULL`,
-    {
-      $id: id,
-      $client_id: resolved.client_id,
-      $client_name: resolved.client_name,
-      $status: normalizedStatus,
-      $issue_date: issue_date,
-      $notes: notes || '',
-    }
+    `UPDATE invoices SET customer_id=?, customer_name=?, status=?, issue_date=?, due_date=?, notes=?,
+      taxable=?, sales_tax_rate=?, sales_tax_amount=?, subtotal=?, total=?, updated_at=datetime('now')
+     WHERE id=?`,
+    [
+      customer_id,
+      customer_name,
+      status,
+      payload.issue_date || existing.issue_date,
+      payload.due_date ?? existing.due_date,
+      String(payload.notes ?? existing.notes).trim(),
+      taxable ? 1 : 0,
+      totals.sales_tax_rate,
+      totals.sales_tax_amount,
+      totals.subtotal,
+      totals.total,
+      Number(id),
+    ]
   );
-  replaceInvoiceItems(id, items);
+  replaceInvoiceItems(Number(id), items);
+  let invoice = getInvoice(id);
 
-  if (existing.status !== normalizedStatus) {
-    recordStatusChange(id, existing.status, normalizedStatus, 'status_updated');
+  if ((status === 'sent' || status === 'paid') && !invoice.journal_entry_id) {
+    const entry = postInvoiceJournal(invoice);
+    db.run(`UPDATE invoices SET journal_entry_id=? WHERE id=?`, [entry.id, id]);
   }
-  recordAuditEvent(
-    id,
-    'updated',
-    `Invoice updated; status ${existing.status} -> ${normalizedStatus}; lines=${(items || []).length}; client_id=${resolved.client_id || 'none'}`
-  );
+  if (status === 'paid' && !invoice.payment_journal_entry_id) {
+    invoice = getInvoice(id);
+    const pay = postInvoicePayment(invoice);
+    db.run(`UPDATE invoices SET payment_journal_entry_id=? WHERE id=?`, [pay.id, id]);
+  }
+
+  audit('invoice', id, 'updated', status);
   persist();
   return getInvoice(id);
 }
 
 function deleteInvoice(id) {
-  assertDbReady();
-  const existing = getInvoice(id);
-  if (!existing) {
-    return { ok: true, missing: true };
-  }
-
-  recordAuditEvent(id, 'soft_deleted', `Invoice soft-deleted for client ${existing.client_name}`);
-  db.run(
-    `UPDATE invoices
-     SET deleted_at = datetime('now'),
-         updated_at = datetime('now')
-     WHERE id = ? AND deleted_at IS NULL`,
-    [id]
-  );
-  persist();
-  return { ok: true, softDeleted: true };
-}
-
-function recordPdfGenerated(invoiceId, filePath) {
-  assertDbReady();
-  const existing = getInvoice(invoiceId);
-  if (!existing) {
-    throw new Error('Invoice not found');
-  }
-  recordAuditEvent(invoiceId, 'pdf_generated', `PDF saved to ${filePath}`);
+  assertDb();
+  db.run(`UPDATE invoices SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE id=?`, [
+    Number(id),
+  ]);
+  audit('invoice', id, 'deleted');
   persist();
   return { ok: true };
 }
 
-const ALLOWED_TAX_CLASS = new Set([
-  'smllc_disregarded',
-  'multi_partnership',
-  's_corp',
-  'c_corp',
-]);
-const ALLOWED_FILING_STATUS = new Set(['open', 'done', 'na']);
-
-function currentTaxYear() {
-  return new Date().getFullYear();
-}
-
-function getTaxProfile(taxYear = currentTaxYear()) {
-  assertDbReady();
-  const year = Number(taxYear) || currentTaxYear();
-  let rows = rowsFrom(db.exec('SELECT * FROM tax_profile WHERE id = 1'));
-  if (!rows.length) {
-    db.run(
-      `INSERT INTO tax_profile (id, legal_name, classification, tax_year, has_employees, sells_taxable_items, has_ein, notes, updated_at)
-       VALUES (1, '', 'smllc_disregarded', $year, 0, 0, 0, '', datetime('now'))`,
-      { $year: year }
-    );
-    persist();
-    rows = rowsFrom(db.exec('SELECT * FROM tax_profile WHERE id = 1'));
+function listExpenses({ search = '', account_id = '' } = {}) {
+  assertDb();
+  let sql = `
+    SELECT e.*, a.code AS account_code, a.name AS account_name, v.name AS vendor_name
+    FROM expenses e
+    LEFT JOIN accounts a ON a.id = e.account_id
+    LEFT JOIN vendors v ON v.id = e.vendor_id
+    WHERE e.deleted_at IS NULL`;
+  if (account_id) sql += ` AND e.account_id = ${Number(account_id)}`;
+  if (search) {
+    const q = String(search).replace(/'/g, "''").toLowerCase();
+    sql += ` AND (lower(e.notes) LIKE '%${q}%' OR lower(e.category) LIKE '%${q}%' OR lower(COALESCE(v.name,'')) LIKE '%${q}%')`;
   }
-  const profile = rows[0];
-  return {
-    ...profile,
-    has_employees: Number(profile.has_employees) === 1,
-    sells_taxable_items: Number(profile.sells_taxable_items) === 1,
-    has_ein: Number(profile.has_ein) === 1,
-    tax_year: Number(profile.tax_year) || year,
-  };
+  sql += ` ORDER BY e.date DESC, e.id DESC`;
+  return rowsFrom(db.exec(sql));
 }
 
-function updateTaxProfile(payload = {}) {
-  assertDbReady();
-  const existing = getTaxProfile(payload.tax_year);
-  const classification = String(payload.classification || existing.classification);
-  if (!ALLOWED_TAX_CLASS.has(classification)) {
-    throw new Error(`Invalid tax classification: ${classification}`);
-  }
-  const taxYear = Number(payload.tax_year || existing.tax_year || currentTaxYear());
-  db.run(
-    `UPDATE tax_profile
-     SET legal_name = $legal_name,
-         classification = $classification,
-         tax_year = $tax_year,
-         has_employees = $has_employees,
-         sells_taxable_items = $sells_taxable_items,
-         has_ein = $has_ein,
-         notes = $notes,
-         updated_at = datetime('now')
-     WHERE id = 1`,
-    {
-      $legal_name: String(payload.legal_name ?? existing.legal_name ?? '').trim(),
-      $classification: classification,
-      $tax_year: taxYear,
-      $has_employees: payload.has_employees ? 1 : 0,
-      $sells_taxable_items: payload.sells_taxable_items ? 1 : 0,
-      $has_ein: payload.has_ein ? 1 : 0,
-      $notes: String(payload.notes ?? existing.notes ?? '').trim(),
-    }
-  );
-  persist();
-  syncTaxFilings(taxYear);
-  return getTaxPrep(taxYear);
-}
-
-function getBooksForTaxYear(taxYear) {
-  assertDbReady();
-  const yearNum = Number(taxYear) || currentTaxYear();
-  const year = String(yearNum);
-
-  const invoices = rowsFrom(
-    db.exec(
-      `SELECT id FROM invoices
-       WHERE deleted_at IS NULL
-         AND substr(issue_date, 1, 4) = '${year}'`
-    )
-  );
-  let invoiceRevenue = 0;
-  invoices.forEach((inv) => {
-    const itemSum = rowsFrom(
+function getExpense(id) {
+  assertDb();
+  return (
+    rowsFrom(
       db.exec(
-        `SELECT COALESCE(SUM(quantity * unit_price), 0) AS total
-         FROM invoice_items WHERE invoice_id = ${Number(inv.id)}`
+        `SELECT e.*, a.code AS account_code, a.name AS account_name, v.name AS vendor_name
+         FROM expenses e
+         LEFT JOIN accounts a ON a.id = e.account_id
+         LEFT JOIN vendors v ON v.id = e.vendor_id
+         WHERE e.id = ${Number(id)} AND e.deleted_at IS NULL`
       )
-    );
-    invoiceRevenue += Number(itemSum[0]?.total || 0);
+    )[0] || null
+  );
+}
+
+function postExpenseJournal(expense) {
+  const cash = accountByCode('1000')?.id;
+  const accountId = expense.account_id || accountByCode('6900')?.id;
+  if (!cash || !accountId) throw new Error('Cash/expense accounts missing');
+  return createJournalEntry({
+    entry_date: expense.date,
+    memo: expense.notes || expense.category || `Expense #${expense.id}`,
+    source_type: 'expense',
+    source_id: expense.id,
+    lines: [
+      { account_id: accountId, description: expense.notes || expense.category, debit: expense.amount, credit: 0 },
+      { account_id: cash, description: expense.notes || expense.category, debit: 0, credit: expense.amount },
+    ],
   });
-  invoiceRevenue = Math.round(invoiceRevenue * 100) / 100;
+}
 
-  const expenseRows = rowsFrom(
-    db.exec(
-      `SELECT COUNT(*) AS count,
-              COALESCE(SUM(amount), 0) AS total
-       FROM expenses
-       WHERE deleted_at IS NULL
-         AND substr(date, 1, 4) = '${year}'`
-    )
+function createExpense(payload) {
+  assertDb();
+  const amount = money(payload.amount);
+  if (!(amount > 0)) throw new Error('Amount must be positive');
+  const account_id = payload.account_id ? Number(payload.account_id) : accountByCode('6900')?.id;
+  db.run(
+    `INSERT INTO expenses (amount, date, account_id, vendor_id, category, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+    [
+      amount,
+      payload.date || today(),
+      account_id || null,
+      payload.vendor_id ? Number(payload.vendor_id) : null,
+      String(payload.category || 'General').trim(),
+      String(payload.notes || '').trim(),
+    ]
   );
-  const categoryRows = rowsFrom(
-    db.exec(
-      `SELECT DISTINCT category
-       FROM expenses
-       WHERE deleted_at IS NULL
-         AND substr(date, 1, 4) = '${year}'
-       ORDER BY category COLLATE NOCASE`
-    )
-  );
-  const clientRows = rowsFrom(
-    db.exec(`SELECT COUNT(*) AS count FROM clients WHERE deleted_at IS NULL`)
-  );
+  const id = lastId();
+  let expense = getExpense(id);
+  const entry = postExpenseJournal(expense);
+  db.run(`UPDATE expenses SET journal_entry_id=? WHERE id=?`, [entry.id, id]);
+  audit('expense', id, 'created');
+  persist();
+  return getExpense(id);
+}
 
-  const expenseTotal = Number(expenseRows[0]?.total || 0);
+function updateExpense(id, payload) {
+  assertDb();
+  const existing = getExpense(id);
+  if (!existing) throw new Error('Expense not found');
+  if (existing.journal_entry_id) {
+    throw new Error('Posted expenses cannot be edited. Delete and recreate if needed.');
+  }
+  db.run(
+    `UPDATE expenses SET amount=?, date=?, account_id=?, vendor_id=?, category=?, notes=?, updated_at=datetime('now') WHERE id=?`,
+    [
+      money(payload.amount ?? existing.amount),
+      payload.date || existing.date,
+      payload.account_id ? Number(payload.account_id) : existing.account_id,
+      payload.vendor_id != null ? Number(payload.vendor_id) || null : existing.vendor_id,
+      String(payload.category ?? existing.category).trim(),
+      String(payload.notes ?? existing.notes).trim(),
+      Number(id),
+    ]
+  );
+  audit('expense', id, 'updated');
+  persist();
+  return getExpense(id);
+}
+
+function deleteExpense(id) {
+  assertDb();
+  db.run(`UPDATE expenses SET deleted_at=datetime('now'), updated_at=datetime('now') WHERE id=?`, [
+    Number(id),
+  ]);
+  audit('expense', id, 'deleted');
+  persist();
+  return { ok: true };
+}
+
+function getEntityProfile() {
+  assertDb();
+  const row = rowsFrom(db.exec('SELECT * FROM entity_profile WHERE id = 1'))[0];
   return {
-    taxYear: yearNum,
-    invoiceCount: invoices.length,
-    invoiceRevenue,
-    expenseCount: Number(expenseRows[0]?.count || 0),
-    expenseTotal,
-    netProfit: Math.round((invoiceRevenue - expenseTotal) * 100) / 100,
-    categories: categoryRows.map((row) => row.category),
-    clientCount: Number(clientRows[0]?.count || 0),
+    ...row,
+    has_employees: Number(row.has_employees) === 1,
+    sells_taxable_items: Number(row.sells_taxable_items) === 1,
+    has_ein: Number(row.has_ein) === 1,
+    default_sales_tax_rate: Number(row.default_sales_tax_rate),
+    entity_type_meta: ENTITY_TYPES[row.entity_type] || ENTITY_TYPES.smllc_disregarded,
   };
 }
 
-function listTaxFilings(taxYear) {
-  assertDbReady();
-  const year = Number(taxYear) || currentTaxYear();
-  return rowsFrom(
-    db.exec(
-      `SELECT * FROM tax_filings
-       WHERE tax_year = ${year}
-       ORDER BY due_date ASC, id ASC`
-    )
+function updateEntityProfile(payload = {}) {
+  assertDb();
+  const existing = getEntityProfile();
+  const entity_type = String(payload.entity_type || existing.entity_type);
+  if (!ENTITY_TYPES[entity_type]) throw new Error(`Invalid entity type: ${entity_type}`);
+  const tax_year = Number(payload.tax_year || existing.tax_year || currentYear());
+  const rate = Number(
+    payload.default_sales_tax_rate != null ? payload.default_sales_tax_rate : existing.default_sales_tax_rate
   );
+  if (rate < 0 || rate > SALES_TAX.combinedMax + 0.0001) {
+    throw new Error(`Sales tax rate must be between 0 and ${SALES_TAX.combinedMax}`);
+  }
+  db.run(
+    `UPDATE entity_profile SET legal_name=?, entity_type=?, tax_year=?, has_employees=?, sells_taxable_items=?,
+      default_sales_tax_rate=?, has_ein=?, notes=?, updated_at=datetime('now') WHERE id=1`,
+    [
+      String(payload.legal_name ?? existing.legal_name).trim(),
+      entity_type,
+      tax_year,
+      payload.has_employees ? 1 : 0,
+      payload.sells_taxable_items ? 1 : 0,
+      rate,
+      payload.has_ein ? 1 : 0,
+      String(payload.notes ?? existing.notes).trim(),
+    ]
+  );
+  syncComplianceCalendar(tax_year);
+  audit('entity_profile', 1, 'updated');
+  persist();
+  return getTaxAccounting(tax_year);
 }
 
-function syncTaxFilings(taxYear) {
-  assertDbReady();
-  const tax = require('./tax');
-  const year = Number(taxYear) || currentTaxYear();
-  const profile = getTaxProfile(year);
-  const books = getBooksForTaxYear(year);
-  const defs = tax.buildFilingDefs(profile, year, books);
-  const existing = listTaxFilings(year);
-  const byKey = new Map(existing.map((row) => [row.filing_key, row]));
+function booksRevenueExpenses(year) {
+  const pl = profitAndLoss({ year });
+  return {
+    year: pl.year,
+    revenue: pl.totalIncome,
+    cogs: pl.totalCogs,
+    expenses: pl.totalExpenses,
+    netProfit: pl.netIncome,
+  };
+}
 
+function estimateSelfEmployment(netProfit) {
+  const net = Number(netProfit) || 0;
+  if (net <= 0) {
+    return { applicable: true, total: 0, netEarnings: 0, halfDeduction: 0, notes: 'No SE tax on zero/negative profit.' };
+  }
+  const netEarnings = money(net * SELF_EMPLOYMENT.netEarningsFactor);
+  const ss = money(Math.min(netEarnings, SELF_EMPLOYMENT.socialSecurityWageBase2026) * SELF_EMPLOYMENT.socialSecurityRate);
+  const medicare = money(netEarnings * SELF_EMPLOYMENT.medicareRate);
+  const total = money(ss + medicare);
+  return {
+    applicable: true,
+    netProfit: net,
+    netEarnings,
+    socialSecurity: ss,
+    medicare,
+    total,
+    halfDeduction: money(total / 2),
+    notes: 'Schedule SE style estimate: profit × 92.35%, then 12.4% SS to wage base + 2.9% Medicare.',
+  };
+}
+
+function franchiseCalculator(revenue, cogs = 0, compensation = 0) {
+  const totalRevenue = money(revenue);
+  const underThreshold = totalRevenue < FRANCHISE.noTaxDueThreshold;
+  const seventy = money(totalRevenue * 0.7);
+  const minusCogs = money(Math.max(0, totalRevenue - money(cogs)));
+  const cappedComp = Math.min(money(compensation), FRANCHISE.compensationDeductionLimit);
+  const minusComp = money(Math.max(0, totalRevenue - cappedComp));
+  const taxableMargin = money(Math.min(seventy, minusCogs, minusComp));
+  const ezEligible = totalRevenue <= FRANCHISE.ezRevenueCap;
+  return {
+    threshold: FRANCHISE.noTaxDueThreshold,
+    totalRevenue,
+    underThreshold,
+    status: underThreshold
+      ? 'Under no-tax-due threshold — PIR/OIR still required; no franchise tax owed on this measure.'
+      : 'At/above threshold — franchise tax may be due.',
+    longForm: {
+      seventyPercent: seventy,
+      revenueMinusCogs: minusCogs,
+      revenueMinusCompensation: minusComp,
+      taxableMargin,
+      taxAtStandard: money(taxableMargin * FRANCHISE.standardRate),
+      taxAtRetail: money(taxableMargin * FRANCHISE.retailWholesaleRate),
+    },
+    ez: {
+      eligible: ezEligible,
+      tax: underThreshold || !ezEligible ? null : money(totalRevenue * FRANCHISE.ezRate),
+      rate: FRANCHISE.ezRate,
+    },
+    notes:
+      'Illustrative only from books revenue/COGS/compensation. Comptroller total revenue and apportionment may differ. EZ disallows margin deductions/credits.',
+  };
+}
+
+function buildComplianceDefs(profile, year, books) {
+  const entity = ENTITY_TYPES[profile.entity_type] || ENTITY_TYPES.smllc_disregarded;
+  const defs = [
+    {
+      item_key: 'federal_return',
+      title: `Federal income mapping (${entity.taxMapping})`,
+      authority: 'Federal',
+      due_date: profile.entity_type === 'smllc_disregarded' || profile.entity_type === 'c_corp' ? `${year}-04-15` : `${year}-03-15`,
+      notes: 'Prepare tax-ready books for CPA/tax software. This app does not e-file returns.',
+    },
+    {
+      item_key: 'tx_pir',
+      title: 'Texas Public/Ownership Information Report',
+      authority: 'Texas Comptroller',
+      due_date: `${year + 1}-05-15`,
+      notes: 'Required even under the franchise no-tax-due threshold. Due May 15.',
+    },
+    {
+      item_key: 'tx_franchise',
+      title: books.revenue >= FRANCHISE.noTaxDueThreshold ? 'Texas franchise tax report' : 'Texas franchise threshold check / report',
+      authority: 'Texas Comptroller',
+      due_date: `${year + 1}-05-15`,
+      notes: `No-tax-due threshold $${FRANCHISE.noTaxDueThreshold.toLocaleString()}.`,
+    },
+    {
+      item_key: 'tx_bpp',
+      title: 'Business personal property rendition',
+      authority: 'Local appraisal district',
+      due_date: `${year}-04-15`,
+      notes: `$${BPP.exemptionPerLocation2026.toLocaleString()} exemption per location (2026).`,
+    },
+  ];
+
+  if (entity.ownerVsEmployee === 'owner_draws' || entity.ownerVsEmployee === 'salary_and_distributions') {
+    ESTIMATED.dueMonthDays.forEach((md, i) => {
+      const dueYear = md.startsWith('01-') ? year + 1 : year;
+      defs.push({
+        item_key: `est_${i + 1}`,
+        title: `Federal estimated tax #${i + 1}`,
+        authority: 'Federal',
+        due_date: `${dueYear}-${md}`,
+        notes: `Form 1040-ES style reminder if expected tax ≥ $${ESTIMATED.oweThreshold}.`,
+      });
+    });
+  }
+
+  if (profile.sells_taxable_items) {
+    defs.push({
+      item_key: 'tx_sales_tax',
+      title: 'Texas sales & use tax returns',
+      authority: 'Texas Comptroller',
+      due_date: `${year}-01-20`,
+      notes: `State 6.25%; combined max 8.25%. Nexus alert at $${SALES_TAX.remoteNexusRevenue.toLocaleString()}. File even for zero periods.`,
+    });
+  }
+
+  if (profile.has_employees) {
+    ['04-30', '07-31', '10-31', '01-31'].forEach((md, i) => {
+      const dueYear = md.startsWith('01-') ? year + 1 : year;
+      defs.push({
+        item_key: `941_q${i + 1}`,
+        title: `Form 941 support Q${i + 1}`,
+        authority: 'Federal',
+        due_date: `${dueYear}-${md}`,
+        notes: 'Payroll data export support — not a full payroll engine.',
+      });
+      defs.push({
+        item_key: `twc_q${i + 1}`,
+        title: `Texas UI / TWC Q${i + 1}`,
+        authority: 'Texas Workforce Commission',
+        due_date: `${dueYear}-${md}`,
+        notes: `Wage base $${UNEMPLOYMENT.wageBase.toLocaleString()}; new-employer rate often 2.70%.`,
+      });
+    });
+    defs.push({
+      item_key: '940',
+      title: 'Form 940 (FUTA) support',
+      authority: 'Federal',
+      due_date: `${year + 1}-01-31`,
+      notes: 'Annual FUTA support from payroll wages.',
+    });
+  }
+
+  return defs;
+}
+
+function syncComplianceCalendar(taxYear) {
+  assertDb();
+  const year = Number(taxYear) || currentYear();
+  const profile = getEntityProfile();
+  const books = booksRevenueExpenses(year);
+  const defs = buildComplianceDefs(profile, year, books);
+  const existing = rowsFrom(db.exec(`SELECT * FROM compliance_items WHERE tax_year = ${year}`));
+  const byKey = new Map(existing.map((r) => [r.item_key, r]));
   defs.forEach((def) => {
-    const prior = byKey.get(def.filing_key);
+    const prior = byKey.get(def.item_key);
     if (prior) {
       db.run(
-        `UPDATE tax_filings
-         SET title = $title,
-             authority = $authority,
-             due_date = $due_date,
-             form_hint = $form_hint,
-             notes = $notes,
-             updated_at = datetime('now')
-         WHERE id = $id`,
-        {
-          $id: prior.id,
-          $title: def.title,
-          $authority: def.authority,
-          $due_date: def.due_date,
-          $form_hint: def.form_hint,
-          $notes: def.notes,
-        }
+        `UPDATE compliance_items SET title=?, authority=?, due_date=?, notes=? WHERE id=?`,
+        [def.title, def.authority, def.due_date, def.notes, prior.id]
       );
-      byKey.delete(def.filing_key);
+      byKey.delete(def.item_key);
     } else {
       db.run(
-        `INSERT INTO tax_filings
-          (tax_year, filing_key, title, authority, due_date, form_hint, notes, status, created_at, updated_at)
-         VALUES
-          ($tax_year, $filing_key, $title, $authority, $due_date, $form_hint, $notes, 'open', datetime('now'), datetime('now'))`,
-        {
-          $tax_year: year,
-          $filing_key: def.filing_key,
-          $title: def.title,
-          $authority: def.authority,
-          $due_date: def.due_date,
-          $form_hint: def.form_hint,
-          $notes: def.notes,
-        }
+        `INSERT INTO compliance_items (tax_year, item_key, title, authority, due_date, notes, status)
+         VALUES (?, ?, ?, ?, ?, ?, 'open')`,
+        [year, def.item_key, def.title, def.authority, def.due_date, def.notes]
       );
     }
   });
-
-  // Remove obsolete generated keys that are no longer applicable, unless marked done.
   byKey.forEach((row) => {
-    if (row.status === 'done') return;
-    db.run('DELETE FROM tax_filings WHERE id = ?', [row.id]);
+    if (row.status !== 'done') db.run(`DELETE FROM compliance_items WHERE id = ?`, [row.id]);
   });
-
   persist();
-  return listTaxFilings(year);
+  return listComplianceItems(year);
 }
 
-function updateTaxFilingStatus(id, status) {
-  assertDbReady();
+function listComplianceItems(taxYear) {
+  assertDb();
+  const year = Number(taxYear) || currentYear();
+  return rowsFrom(
+    db.exec(`SELECT * FROM compliance_items WHERE tax_year = ${year} ORDER BY due_date, id`)
+  );
+}
+
+function updateComplianceItem(id, status) {
+  assertDb();
   const value = String(status || 'open').toLowerCase();
-  if (!ALLOWED_FILING_STATUS.has(value)) {
-    throw new Error(`Invalid filing status: ${status}`);
-  }
-  const rows = rowsFrom(db.exec(`SELECT * FROM tax_filings WHERE id = ${Number(id)}`));
-  if (!rows.length) throw new Error('Filing not found');
+  if (!['open', 'done', 'na'].includes(value)) throw new Error('Invalid status');
   db.run(
-    `UPDATE tax_filings
-     SET status = $status,
-         completed_at = CASE WHEN $status = 'done' THEN datetime('now') ELSE NULL END,
-         updated_at = datetime('now')
-     WHERE id = $id`,
-    { $id: Number(id), $status: value }
+    `UPDATE compliance_items SET status=?, completed_at=CASE WHEN ?='done' THEN datetime('now') ELSE NULL END WHERE id=?`,
+    [value, value, Number(id)]
   );
   persist();
-  return rowsFrom(db.exec(`SELECT * FROM tax_filings WHERE id = ${Number(id)}`))[0];
+  return rowsFrom(db.exec(`SELECT * FROM compliance_items WHERE id = ${Number(id)}`))[0];
 }
 
-function getTaxPrep(taxYear) {
-  assertDbReady();
-  const tax = require('./tax');
-  const year = Number(taxYear) || currentTaxYear();
-  const profile = getTaxProfile(year);
-  // Keep profile tax_year aligned when reading a specific year
-  if (profile.tax_year !== year) {
-    db.run(`UPDATE tax_profile SET tax_year = ?, updated_at = datetime('now') WHERE id = 1`, [year]);
+function salesTaxSummary(year) {
+  const y = Number(year) || currentYear();
+  const rows = rowsFrom(
+    db.exec(
+      `SELECT COALESCE(SUM(subtotal),0) AS taxable_sales,
+              COALESCE(SUM(sales_tax_amount),0) AS tax_collected,
+              COUNT(*) AS invoice_count
+       FROM invoices
+       WHERE deleted_at IS NULL AND taxable = 1 AND status IN ('sent','paid')
+         AND substr(issue_date,1,4)='${y}'`
+    )
+  )[0];
+  const profile = getEntityProfile();
+  const revenue = booksRevenueExpenses(y).revenue;
+  return {
+    year: y,
+    taxableSales: money(rows.taxable_sales),
+    taxCollected: money(rows.tax_collected),
+    invoiceCount: Number(rows.invoice_count || 0),
+    defaultRate: profile.default_sales_tax_rate,
+    stateRate: SALES_TAX.stateRate,
+    combinedMax: SALES_TAX.combinedMax,
+    nexusThreshold: SALES_TAX.remoteNexusRevenue,
+    nexusAlert: revenue >= SALES_TAX.remoteNexusRevenue,
+    notes:
+      'Tracks collected tax on taxable invoices. Confirm Texas taxable-service classifications and local rates before filing.',
+  };
+}
+
+function getTaxAccounting(taxYear) {
+  assertDb();
+  const year = Number(taxYear) || currentYear();
+  const profile = getEntityProfile();
+  if (Number(profile.tax_year) !== year) {
+    db.run(`UPDATE entity_profile SET tax_year=?, updated_at=datetime('now') WHERE id=1`, [year]);
     persist();
   }
-  const books = getBooksForTaxYear(year);
-  const filings = syncTaxFilings(year);
-  const classification = tax.CLASSIFICATIONS[profile.classification] || tax.CLASSIFICATIONS.smllc_disregarded;
-  const se = classification.seTaxLikely
-    ? tax.estimateSelfEmploymentTax(books.netProfit)
-    : {
-        applicable: false,
-        total: 0,
-        notes: 'SE tax estimate applies to default disregarded / partnership owners per the research; S/C-corp paths use payroll/FICA instead.',
-      };
+  const books = booksRevenueExpenses(year);
+  const calendar = syncComplianceCalendar(year);
+  const entity = ENTITY_TYPES[profile.entity_type] || ENTITY_TYPES.smllc_disregarded;
+  const se =
+    entity.ownerVsEmployee === 'owner_draws'
+      ? estimateSelfEmployment(books.netProfit)
+      : {
+          applicable: false,
+          total: 0,
+          notes: 'SE estimate applies to disregarded/partnership owners; S-corp uses wages/FICA instead.',
+        };
+  const franchise = franchiseCalculator(books.revenue, books.cogs, 0);
+  const salesTax = salesTaxSummary(year);
+  const form1099 = vendorPayTotals(year);
   return {
     disclaimer:
-      'Educational tax-prep helper based on the bundled Texas LLC Taxes research (2026/2027 cycle). Not tax, legal, or accounting advice. Verify current IRS and Texas Comptroller rules with a qualified professional before filing.',
-    profile: getTaxProfile(year),
-    classification,
+      'Educational tax-accounting helpers for Texas LLCs. Not tax advice and not an e-file product. Verify with IRS/Comptroller/CPA.',
+    profile: getEntityProfile(),
     books,
-    filings,
-    franchise: tax.franchiseSnapshot(books.invoiceRevenue),
+    franchise,
     selfEmployment: se,
-    qbi: tax.qbiIllustration(books.netProfit),
-    records: tax.recordsChecklist(books),
+    qbi:
+      books.netProfit > 0
+        ? {
+            maxIllustration: money(books.netProfit * QBI.maxPercent),
+            notes: 'Upper-bound QBI illustration (20% × books net); limitations may apply.',
+          }
+        : { maxIllustration: 0, notes: 'No QBI illustration without profit.' },
+    salesTax,
+    form1099,
+    calendar,
     constants: {
-      franchiseThreshold: tax.FRANCHISE.noTaxDueThreshold,
-      salesTaxState: tax.SALES_TAX.stateRate,
-      salesTaxCombinedMax: tax.SALES_TAX.combinedMax,
-      bppExemption: tax.BUSINESS_PERSONAL_PROPERTY.exemptionPerLocation2026,
-      seWageBase: tax.SELF_EMPLOYMENT.socialSecurityWageBase2026,
+      franchiseThreshold: FRANCHISE.noTaxDueThreshold,
+      salesTaxCombinedMax: SALES_TAX.combinedMax,
+      bppExemption: BPP.exemptionPerLocation2026,
+      form1099Threshold: FORM_1099.necThreshold,
     },
+  };
+}
+
+function listAuditEvents({ limit = 100 } = {}) {
+  assertDb();
+  return rowsFrom(
+    db.exec(`SELECT * FROM audit_events ORDER BY id DESC LIMIT ${Math.min(Number(limit) || 100, 500)}`)
+  );
+}
+
+function dashboard() {
+  assertDb();
+  const year = currentYear();
+  const pl = profitAndLoss({ year });
+  const salesTax = salesTaxSummary(year);
+  const openInvoices = listInvoices({ status: 'sent' });
+  const ar = money(openInvoices.reduce((s, i) => s + Number(i.total || 0), 0));
+  const tax = getTaxAccounting(year);
+  return {
+    year,
+    profitAndLoss: pl,
+    openInvoiceCount: openInvoices.length,
+    accountsReceivable: ar,
+    salesTax,
+    franchiseUnder: tax.franchise.underThreshold,
+    upcomingCompliance: tax.calendar.filter((c) => c.status === 'open').slice(0, 6),
   };
 }
 
 module.exports = {
   initDatabase,
-  closeDatabase,
-  getDatabasePath,
   persist,
-  listExpenses,
-  getExpenseCategories,
-  createExpense,
-  getExpense,
-  updateExpense,
-  deleteExpense,
-  listClients,
-  getClient,
-  getClientCrm,
-  createClient,
-  updateClient,
-  deleteClient,
-  addClientNote,
-  addClientFollowup,
-  completeClientFollowup,
-  addClientActivity,
-  listOpenFollowups,
+  getDatabasePath,
+  listAccounts,
+  createAccount,
+  updateAccount,
+  listJournalEntries,
+  createJournalEntry,
+  getJournalEntry,
+  profitAndLoss,
+  balanceSheet,
+  trialBalance,
+  cashFlowSimple,
+  listCustomers,
+  getCustomer,
+  createCustomer,
+  updateCustomer,
+  deleteCustomer,
+  listVendors,
+  getVendor,
+  createVendor,
+  updateVendor,
+  deleteVendor,
+  vendorPayTotals,
   listInvoices,
   getInvoice,
   createInvoice,
   updateInvoice,
   deleteInvoice,
-  listAllStatusHistory,
-  recordPdfGenerated,
-  getTaxProfile,
-  updateTaxProfile,
-  getTaxPrep,
-  listTaxFilings,
-  syncTaxFilings,
-  updateTaxFilingStatus,
-  getBooksForTaxYear,
+  listExpenses,
+  getExpense,
+  createExpense,
+  updateExpense,
+  deleteExpense,
+  getEntityProfile,
+  updateEntityProfile,
+  getTaxAccounting,
+  listComplianceItems,
+  updateComplianceItem,
+  salesTaxSummary,
+  listAuditEvents,
+  dashboard,
+  ENTITY_TYPES,
+  SALES_TAX,
 };
