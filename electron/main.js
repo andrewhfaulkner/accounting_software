@@ -153,8 +153,14 @@ handle('export:excel', async () => {
 
 handle('invoices:pdfPreview', async (_e, id) => {
   const { generateInvoicePdfBuffer } = loadPdf();
-  const { buffer, invoice, fileName } = await generateInvoicePdfBuffer(id);
-  return { ok: true, invoiceId: invoice.id, fileName, base64: buffer.toString('base64') };
+  const { buffer, invoice, fileName, invoiceNumber } = await generateInvoicePdfBuffer(id);
+  return {
+    ok: true,
+    invoiceId: invoice.id,
+    invoiceNumber: invoiceNumber || invoice.invoice_number,
+    fileName,
+    base64: buffer.toString('base64'),
+  };
 });
 
 async function saveInvoicePdf(id) {
