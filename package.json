@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Local double-entry bookkeeping with Texas tax-accounting helpers",
   "main": "electron/main.js",
-  "author": "Ledger Local",
+  "author": "Versa",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
@@ -30,8 +30,8 @@
   },
   "build": {
     "appId": "com.ledgerlocal.app",
-    "productName": "Ledger Local",
-    "copyright": "Copyright © Ledger Local",
+    "productName": "Versa",
+    "copyright": "Copyright © Versa",
     "directories": {
       "output": "dist"
     },
@@ -69,13 +69,13 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Ledger Local",
-      "uninstallDisplayName": "Ledger Local",
+      "shortcutName": "Versa",
+      "uninstallDisplayName": "Versa",
       "deleteAppDataOnUninstall": false,
-      "artifactName": "LedgerLocal-${version}-Setup.exe"
+      "artifactName": "Versa-${version}-Setup.exe"
     },
     "portable": {
-      "artifactName": "LedgerLocal-${version}-portable.exe"
+      "artifactName": "Versa-${version}-portable.exe"
     }
   }
 }

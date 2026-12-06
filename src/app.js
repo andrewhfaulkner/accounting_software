@@ -169,7 +169,7 @@ function renderBrandMark(company) {
   mark.replaceChildren();
   mark.classList.toggle('has-logo', !!src);
   if (!src) {
-    mark.textContent = 'LL';
+    mark.textContent = 'V';
     return;
   }
   const img = document.createElement('img');
@@ -187,9 +187,9 @@ function applyBrand(company) {
     title.textContent = company.display_name;
     subtitle.textContent = company.legal_name && company.legal_name !== company.display_name
       ? company.legal_name
-      : 'Ledger Local';
+      : 'Versa';
   } else {
-    title.textContent = 'Ledger Local';
+    title.textContent = 'Versa';
     subtitle.textContent = 'Company profile not set';
   }
 }
@@ -216,21 +216,35 @@ function escapeHtml(value) {
 
 let modalResolver = null;
 function closeAppModal(result) {
+  const input = $('app-modal-input');
+  const asking = input && !input.classList.contains('hidden');
+  let value = result;
+  if (asking) {
+    value = result ? input.value.trim() : null;
+    input.value = '';
+    input.classList.add('hidden');
+  }
   $('app-modal').classList.add('hidden');
   $('app-modal-cancel').classList.add('hidden');
   const resolve = modalResolver;
   modalResolver = null;
-  if (resolve) resolve(result);
+  if (resolve) resolve(value);
 }
-function showAppModal(message, { confirm = false } = {}) {
+function showAppModal(message, { confirm = false, prompt = false } = {}) {
   return new Promise((resolve) => {
     if (modalResolver) closeAppModal(false);
     modalResolver = resolve;
     $('app-modal-title').textContent = message;
-    $('app-modal-cancel').classList.toggle('hidden', !confirm);
-    $('app-modal-ok').textContent = confirm ? 'Confirm' : 'OK';
+    const input = $('app-modal-input');
+    if (input) {
+      input.value = '';
+      input.classList.toggle('hidden', !prompt);
+    }
+    $('app-modal-cancel').classList.toggle('hidden', !(confirm || prompt));
+    $('app-modal-ok').textContent = prompt ? 'Save' : confirm ? 'Confirm' : 'OK';
     $('app-modal').classList.remove('hidden');
-    $('app-modal-ok').focus();
+    if (prompt && input) input.focus();
+    else $('app-modal-ok').focus();
   });
 }
 function notify(message) {
@@ -239,9 +253,25 @@ function notify(message) {
 function askConfirm(message) {
   return showAppModal(message, { confirm: true });
 }
+function askText(message) {
+  return showAppModal(message, { prompt: true });
+}
 function wireAppModal() {
-  $('app-modal-ok').addEventListener('click', () => closeAppModal(true));
+  $('app-modal-ok').addEventListener('click', () => {
+    const input = $('app-modal-input');
+    if (input && !input.classList.contains('hidden') && !input.value.trim()) {
+      input.focus();
+      return;
+    }
+    closeAppModal(true);
+  });
   $('app-modal-cancel').addEventListener('click', () => closeAppModal(false));
+  $('app-modal-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      $('app-modal-ok').click();
+    }
+  });
 }
 
 const pdfPreviewState = { invoiceId: null, fileName: '', blobUrl: null };
@@ -716,50 +746,45 @@ function readRepeatRows(root, rowAttr) {
   });
 }
 
-function customerPipelineHtml(row) {
-  const stages = [
-    ['lead', 'Lead'],
-    ['qualified', 'Qualified'],
-    ['proposal', 'Proposal'],
-    ['negotiation', 'Negotiation'],
-    ['won', 'Won'],
-    ['lost', 'Lost'],
-  ];
+const PIPELINE_STAGES = [
+  ['lead', 'Lead'],
+  ['qualified', 'Qualified'],
+  ['proposal', 'Proposal'],
+  ['negotiation', 'Negotiation'],
+  ['won', 'Won'],
+  ['lost', 'Lost'],
+];
+
+function customerPipelineDeal(row) {
   const deals = row?.relationship?.deals || [];
   const open = deals.filter((deal) => deal.stage !== 'won' && deal.stage !== 'lost');
   const order = { lead: 1, qualified: 2, proposal: 3, negotiation: 4 };
-  let stage = '';
-  let caption = 'Not on the pipeline';
   if (open.length) {
     open.sort((a, b) => (order[b.stage] || 0) - (order[a.stage] || 0) || Number(b.id) - Number(a.id));
-    stage = open[0].stage;
-    caption = open[0].name;
-  } else if (deals.some((deal) => deal.stage === 'won')) {
-    const won = deals.find((deal) => deal.stage === 'won');
-    stage = 'won';
-    caption = won.name;
-  } else if (deals.some((deal) => deal.stage === 'lost')) {
-    const lost = deals.find((deal) => deal.stage === 'lost');
-    stage = 'lost';
-    caption = lost.name;
+    return open[0];
   }
-  const index = stages.findIndex(([id]) => id === stage);
-  const segs = stages
-    .map(([id], i) => {
-      let cls = 'seg';
-      if (stage === 'lost' && id === 'lost') cls += ' lost current';
-      else if (stage && stage !== 'lost' && i < index) cls += ' done';
-      else if (stage && stage !== 'lost' && i === index) cls += ' current';
-      return `<span class="${cls}"></span>`;
-    })
-    .join('');
-  const labels = stages
-    .map(([id, label]) => `<span class="${id === stage ? 'current' : ''}">${label}</span>`)
-    .join('');
-  const stageLabel = stage ? stages.find(([id]) => id === stage)[1] : 'No deal';
+  if (deals.some((deal) => deal.stage === 'won')) return deals.find((deal) => deal.stage === 'won');
+  if (deals.some((deal) => deal.stage === 'lost')) return deals.find((deal) => deal.stage === 'lost');
+  return null;
+}
+
+function customerPipelineHtml(row) {
+  const deal = customerPipelineDeal(row);
+  const stage = deal?.stage || '';
+  const caption = deal?.name || 'Not on the pipeline';
+  const index = PIPELINE_STAGES.findIndex(([id]) => id === stage);
+  const steps = PIPELINE_STAGES.map(([id, label], i) => {
+    let cls = 'pipeline-step';
+    if (stage === 'lost' && id === 'lost') cls += ' lost current';
+    else if (stage && stage !== 'lost' && i < index) cls += ' done';
+    else if (stage && stage !== 'lost' && i === index) cls += ' current';
+    return `<button type="button" class="${cls}" data-stage="${id}" aria-pressed="${id === stage ? 'true' : 'false'}">
+      <span class="seg"></span><span class="label">${label}</span>
+    </button>`;
+  }).join('');
+  const stageLabel = stage ? PIPELINE_STAGES.find(([id]) => id === stage)[1] : 'No deal';
   return `<div class="pipeline-progress" title="${escapeHtml(caption)}">
-    <div class="track" aria-hidden="true">${segs}</div>
-    <div class="labels">${labels}</div>
+    <div class="pipeline-steps" role="group" aria-label="Pipeline stage">${steps}</div>
     <div class="meta">${escapeHtml(stageLabel)} · ${escapeHtml(caption)}</div>
   </div>`;
 }
@@ -860,6 +885,62 @@ function renderCustomerDetail(row) {
       ${workForm}
     </div>
   </div>`;
+
+  if (!isNew) {
+    let pipelineSaveInFlight = false;
+    $('detail-root').querySelectorAll('.pipeline-step').forEach((button) => {
+      button.addEventListener('click', () => saveCustomerStage(button.dataset.stage));
+    });
+    async function saveCustomerStage(nextStage) {
+      if (!nextStage || pipelineSaveInFlight) return;
+      const deal = customerPipelineDeal(row);
+      if (deal && deal.stage === nextStage) return;
+      pipelineSaveInFlight = true;
+      try {
+        let lossReason = deal?.loss_reason || '';
+        if (nextStage === 'lost' && !String(lossReason).trim()) {
+          lossReason = await askText('Why was this customer lost?');
+          if (!lossReason) return;
+        }
+        let saved;
+        if (deal) {
+          saved = await window.api.crm.deals.update(deal.id, {
+            stage: nextStage,
+            customer_id: row.id,
+            loss_reason: lossReason,
+          });
+        } else if (nextStage === 'won') {
+          const opened = await window.api.crm.deals.create({
+            customer_id: row.id,
+            name: row.name,
+            stage: 'lead',
+          });
+          try {
+            saved = await window.api.crm.deals.update(opened.id, { stage: 'won', customer_id: row.id });
+          } catch (error) {
+            await window.api.crm.deals.delete(opened.id);
+            throw error;
+          }
+        } else {
+          saved = await window.api.crm.deals.create({
+            customer_id: row.id,
+            name: row.name,
+            stage: nextStage,
+            loss_reason: lossReason,
+          });
+        }
+        if (nextStage === 'won' && saved?.invoice_id && !deal?.invoice_id) {
+          await notify(`Deal marked won. Draft invoice #${saved.invoice_id} is ready to review.`);
+        }
+        await refreshList({ keepSelection: true });
+        await showSelectedDetail();
+      } catch (error) {
+        await notify(error.message);
+      } finally {
+        pipelineSaveInFlight = false;
+      }
+    }
+  }
 
   const contactsRoot = $('d-contacts');
   const accountsRoot = $('d-accounts');
@@ -2024,5 +2105,5 @@ async function boot() {
 
 boot().catch((error) => {
   console.error(error);
-  notify(`Failed to start Ledger Local: ${error.message}`);
+  notify(`Failed to start Versa: ${error.message}`);
 });

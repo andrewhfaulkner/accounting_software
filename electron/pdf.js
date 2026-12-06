@@ -53,7 +53,7 @@ function addressLines(parts) {
 }
 
 function companyLines(company) {
-  const display = company.display_name || company.legal_name || 'Ledger Local';
+  const display = company.display_name || company.legal_name || 'Versa';
   const lines = [display];
   if (company.legal_name && company.legal_name !== display) lines.push(company.legal_name);
   lines.push(
@@ -182,7 +182,7 @@ function buildModel(invoice, company) {
     company: {
       legal_name: company.legal_name || '',
       dba_name: company.dba_name || '',
-      display_name: company.display_name || company.legal_name || 'Ledger Local',
+      display_name: company.display_name || company.legal_name || 'Versa',
       phone: company.phone || '',
       email: company.email || '',
       website: company.website || '',
@@ -492,7 +492,7 @@ function stampFooters(doc, model) {
       .fontSize(8)
       .fillColor(MUTED)
       .text(
-        `${model.invoiceNumber} · Page ${i + 1} of ${range.count}${journal} · Ledger Local`,
+        `${model.invoiceNumber} · Page ${i + 1} of ${range.count}${journal} · Versa`,
         LEFT,
         FOOTER_Y,
         { width: WIDTH, align: 'center', lineBreak: false }
@@ -518,9 +518,9 @@ function renderInvoicePdf(model, stampIso) {
       margins: { top: 18, bottom: 28, left: 50, right: 50 },
       info: {
         Title: model.invoiceNumber || `Invoice ${model.id}`,
-        Author: company.legal_name || company.display_name || 'Ledger Local',
+        Author: company.legal_name || company.display_name || 'Versa',
         Subject: `Invoice ${model.invoiceNumber || model.id} for ${model.customer_name || 'customer'}`,
-        Creator: 'Ledger Local',
+        Creator: 'Versa',
         CreationDate: stamp,
         ModDate: stamp,
       },

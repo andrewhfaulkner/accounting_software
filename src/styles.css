@@ -301,17 +301,23 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .detail-actions { align-items: center; }
 .pipeline-progress { width: 320px; flex: 0 0 320px; }
-.pipeline-progress .track { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; height: 8px; }
-.pipeline-progress .seg { background: #e4e8e3; border-radius: 99px; min-height: 8px; }
-.pipeline-progress .seg.done,
-.pipeline-progress .seg.current { background: var(--accent); }
-.pipeline-progress .seg.lost { background: var(--danger); }
-.pipeline-progress .labels {
-  display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; margin-top: 3px;
-  font-size: 0.62rem; color: var(--muted); text-align: center; line-height: 1.1;
+.pipeline-steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
+.pipeline-step {
+  border: 0; background: transparent; padding: 0; margin: 0; cursor: pointer;
+  color: var(--muted); font: inherit; font-size: 0.62rem; line-height: 1.1; text-align: center;
 }
-.pipeline-progress .labels span.current { color: var(--ink); font-weight: 700; }
+.pipeline-step .seg {
+  display: block; height: 8px; margin-bottom: 3px; border-radius: 99px; background: #e4e8e3;
+}
+.pipeline-step.done .seg,
+.pipeline-step.current .seg { background: var(--accent); }
+.pipeline-step.lost .seg { background: var(--danger); }
+.pipeline-step.current { color: var(--ink); font-weight: 700; }
+.pipeline-step:hover .seg { filter: brightness(0.92); }
 .pipeline-progress .meta { margin-top: 2px; font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#app-modal-input {
+  width: 100%; margin: 0 0 14px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; background: #fff;
+}
 .customer-header { align-items: center; width: 100%; }
 .customer-title-block {
   display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto;

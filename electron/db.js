@@ -1897,7 +1897,7 @@ function getCompanyProfile() {
   return {
     ...profile,
     needs_setup: !companyProfileComplete(profile),
-    display_name: String(profile.dba_name || '').trim() || String(profile.legal_name || '').trim() || 'Ledger Local',
+    display_name: String(profile.dba_name || '').trim() || String(profile.legal_name || '').trim() || 'Versa',
   };
 }
 

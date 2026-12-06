@@ -6,6 +6,17 @@ const os = require('os');
 const path = require('path');
 const db = require('./db');
 
+// The window and installer say Versa. Books stay in the folder Electron already used
+// for this package so a rename does not open an empty database.
+function keepExistingBooksFolder() {
+  const fileName = 'ledger-local.sqlite';
+  const appData = app.getPath('appData');
+  const candidates = ['ledger-local', 'Ledger Local', 'Versa'].map((name) => path.join(appData, name));
+  const existing = candidates.find((dir) => fs.existsSync(path.join(dir, fileName)));
+  app.setPath('userData', existing || path.join(appData, 'ledger-local'));
+}
+keepExistingBooksFolder();
+
 function loadExport() {
   return require('./export');
 }
@@ -60,7 +71,7 @@ async function createWindow() {
     minWidth: 1024,
     minHeight: 680,
     show: false,
-    title: 'Ledger Local',
+    title: 'Versa',
     backgroundColor: '#f3f1ec',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -189,7 +200,7 @@ handle('export:excel', async () => {
   const stamp = new Date().toISOString().slice(0, 10);
   const result = await dialog.showSaveDialog(mainWindow, {
     title: 'Export to Excel',
-    defaultPath: `ledger-local-export-${stamp}.xlsx`,
+    defaultPath: `versa-export-${stamp}.xlsx`,
     filters: [{ name: 'Excel Workbook', extensions: ['xlsx'] }],
   });
   restoreRendererFocus();

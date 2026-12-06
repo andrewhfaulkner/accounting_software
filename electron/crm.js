@@ -1,5 +1,5 @@
 /**
- * Lightweight CRM inside Ledger Local.
+ * Lightweight CRM inside Versa.
  * Customers stay the billing company record. CRM adds products, deals,
  * activities, and quotes, and turns a won deal or accepted quote into a
  * draft invoice the books already know how to post.

@@ -1,4 +1,4 @@
-# Ledger Local
+# Versa
 
 Simple free desktop accounting MVP for Windows. Track expenses and invoices offline with a local SQLite database. The CRM lives in the same books: customers are the billing companies, and deals, quotes, and activities sit beside invoices and expenses.
 
@@ -20,12 +20,12 @@ Simple free desktop accounting MVP for Windows. Track expenses and invoices offl
 
 ## Run (Windows exe)
 
-Install on another Windows PC with `LedgerLocal-1.0.0-Setup.exe` (NSIS). It adds a Start menu and desktop shortcut and does not delete the books on uninstall.
+Install on another Windows PC with `Versa-1.0.0-Setup.exe` (NSIS). It adds a Start menu and desktop shortcut named Versa and does not delete the books on uninstall.
 
 Double-click the portable app with no install:
 
-- `C:\Users\andre\Desktop\LedgerLocal-1.0.0-portable.exe`
-- or `dist\LedgerLocal-1.0.0-portable.exe`
+- `C:\Users\andre\Desktop\Versa-1.0.0-portable.exe`
+- or `dist\Versa-1.0.0-portable.exe`
 
 ## Run (from source)
 
@@ -35,12 +35,12 @@ npm install
 npm start
 ```
 
-Rebuild the portable exe with `npm run build:win`. Build the installer with `npm run build:installer` (`dist\LedgerLocal-1.0.0-Setup.exe`).
+Rebuild the portable exe with `npm run build:win`. Build the installer with `npm run build:installer` (`dist\Versa-1.0.0-Setup.exe`).
 
 ## Data location
 
-The SQLite file is stored in the Electron user data directory, typically:
+The SQLite file stays in the existing Electron user data directory:
 
-`%APPDATA%\accounting-software\accounting.sqlite`
+`%APPDATA%\ledger-local\ledger-local.sqlite`
 
 Authoritative tables: `clients`, `expenses`, `invoices`, `invoice_items`, `invoice_status_history`, `invoice_audit_events`. Create/edit/delete flush to that file (soft-delete via `deleted_at`).
