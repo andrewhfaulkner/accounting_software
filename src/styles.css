@@ -240,6 +240,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: #eef6f1; color: var(--accent);
 }
 .alert-banner.warn { border-color: #e2d7b8; background: #fff8e8; color: #5a4a22; }
+.alert-banner.bad { border-color: #e7c7c7; background: #fdf2f2; color: #7f1d1d; }
 
 .company-setup {
   position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center;
@@ -342,6 +343,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .customer-subtabs .subtab.active { background: var(--accent-soft); border-color: #cfe0d6; color: var(--accent); }
 .activity-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .activity-card { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.burn { margin: 6px 0 12px; }
+.burn-track { height: 8px; background: #e4e0d6; border-radius: 99px; overflow: hidden; }
+.burn-fill { height: 100%; background: #1f6b4a; }
+.burn-fill.warn { background: #e0b322; }
+.burn-fill.high { background: #c44545; }
+.work-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+.pill.warn { background: #f6e3a1; color: #6b4e00; }
+.pill.high, .pill.paused { background: #f7e8e8; color: var(--danger); }
+.pill.active, .pill.approved { background: var(--accent-soft); color: var(--accent); }
 
 @media (max-width: 1100px) {
   .customer-header { flex-wrap: wrap; }

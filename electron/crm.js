@@ -19,6 +19,7 @@ const ACTIVITY_TYPES = new Set(['call', 'email', 'meeting', 'task', 'note']);
 const QUOTE_STATUSES = new Set(['draft', 'sent', 'accepted', 'declined']);
 
 function createCrm(ctx) {
+  let onDealWon = null;
   const {
     getDb,
     rowsFrom,
@@ -40,6 +41,32 @@ function createCrm(ctx) {
   function db() {
     assertDb();
     return getDb();
+  }
+
+  function setDealWonHook(fn) {
+    onDealWon = typeof fn === 'function' ? fn : null;
+  }
+
+  function notifyWon(source) {
+    if (!onDealWon || !source) return;
+    try {
+      onDealWon(source);
+    } catch (error) {
+      audit('deal', source.deal_id || null, 'engagement_skipped', error.message || 'engagement');
+    }
+  }
+
+  function wonSourceFromDeal(deal) {
+    if (!deal) return null;
+    return {
+      customer_id: deal.customer_id,
+      deal_id: deal.id,
+      name: deal.name,
+      amount: deal.estimated_value,
+      notes: deal.notes,
+      tags: deal.tags,
+      next_action: deal.next_action,
+    };
   }
 
   function q(value) {
@@ -783,7 +810,10 @@ function createCrm(ctx) {
     if (!deal) throw new Error('Deal not found');
     if (deal.invoice_id) {
       const invoice = getInvoice(deal.invoice_id);
-      if (invoice) return { deal: getDeal(dealId), invoice, created: false };
+      if (invoice) {
+        notifyWon(wonSourceFromDeal(getDeal(dealId)));
+        return { deal: getDeal(dealId), invoice, created: false };
+      }
     }
     const quotes = listQuotes({ deal_id: deal.id }).filter((quote) => quote.status !== 'declined');
     const quote = quotes.find((item) => item.status === 'accepted') || quotes[0] || null;
@@ -847,6 +877,7 @@ function createCrm(ctx) {
       status: 'done',
     });
     persist();
+    notifyWon(wonSourceFromDeal(getDeal(deal.id)));
     return { deal: getDeal(deal.id), invoice: getInvoice(invoice.id), created: true };
   }
 
@@ -880,6 +911,13 @@ function createCrm(ctx) {
       audit('quote', id, 'accepted', `invoice:${invoice.id}`);
       audit('invoice', invoice.id, 'from_quote', `quote:${id}`);
       persist();
+      notifyWon({
+        customer_id: customer.id,
+        quote_id: Number(id),
+        name: (quote.items && quote.items[0] && quote.items[0].description) || `Quote ${id}`,
+        amount: quote.total,
+        notes: quote.notes,
+      });
       return { quote: getQuote(id), invoice: getInvoice(invoice.id), created: true };
     }
     const deal = getDeal(quote.deal_id);
@@ -1217,6 +1255,7 @@ function createCrm(ctx) {
   return {
     DEAL_STAGES,
     migrateSchema,
+    setDealWonHook,
     listProducts,
     getProduct,
     createProduct,

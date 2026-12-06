@@ -174,6 +174,33 @@ async function exportToExcel(filePath) {
     'CRM Summary'
   );
   XLSX.utils.book_append_sheet(wb, sheet(db.listActivities({ openOnly: true, taskOnly: true })), 'Open Tasks');
+  XLSX.utils.book_append_sheet(wb, sheet(db.listEngagements()), 'Engagements');
+  XLSX.utils.book_append_sheet(wb, sheet(db.listTime()), 'Time Entries');
+  XLSX.utils.book_append_sheet(wb, sheet(db.listTasks()), 'Tasks');
+  XLSX.utils.book_append_sheet(wb, sheet(db.listMembers()), 'Team');
+  const delivery = db.workProfitability(year);
+  XLSX.utils.book_append_sheet(
+    wb,
+    sheet(
+      delivery.engagements.map((engagement) => ({
+        customer: engagement.customer_name,
+        engagement: engagement.name,
+        type: engagement.engagement_type,
+        status: engagement.status,
+        consumed_percent: engagement.consumed_percent,
+        deferred_balance: engagement.deferred_balance,
+        revenue: engagement.economics.billed_revenue,
+        labor_cost: engagement.economics.labor_cost,
+        passthrough_cost: engagement.economics.passthrough_cost,
+        estimated_margin: engagement.economics.estimated_margin,
+        unbilled: engagement.economics.unbilled,
+        invoiced: engagement.economics.invoiced,
+        paid: engagement.economics.paid,
+        outstanding: engagement.economics.outstanding,
+      }))
+    ),
+    'Client Profit'
+  );
   XLSX.utils.book_append_sheet(wb, sheet(db.listAuditEvents({ limit: 500 })), 'Audit');
 
   XLSX.writeFile(wb, filePath);
