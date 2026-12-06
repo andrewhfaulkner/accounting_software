@@ -1,0 +1,155 @@
+{
+  "log": [
+    {
+      "name": "ready",
+      "data": true
+    },
+    {
+      "name": "loaded",
+      "data": true
+    },
+    {
+      "name": "hasNote1",
+      "data": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "name": "hasItem",
+      "data": {
+        "ok": true,
+        "value": true
+      }
+    },
+    {
+      "name": "hasNote2",
+      "data": {
+        "ok": true,
+        "value": true
+      }
+    },
+    {
+      "name": "fieldState",
+      "data": {
+        "ok": true,
+        "value": {
+          "tag": "TEXTAREA",
+          "type": "textarea",
+          "disabled": false,
+          "readOnly": false,
+          "tabIndex": 0,
+          "contentEditable": false,
+          "userSelect": "auto",
+          "pointerEvents": "auto",
+          "display": "block",
+          "visibility": "visible",
+          "opacity": "1",
+          "zIndex": "auto",
+          "rect": {
+            "x": 438,
+            "y": 530,
+            "w": 223.65625,
+            "h": 85
+          },
+          "topElement": {
+            "tag": "TEXTAREA",
+            "id": "crm-note-body",
+            "className": ""
+          },
+          "parentDisabled": false
+        }
+      }
+    },
+    {
+      "name": "focusNote",
+      "data": {
+        "ok": true,
+        "value": {
+          "activeId": "crm-note-body",
+          "activeTag": "TEXTAREA"
+        }
+      }
+    },
+    {
+      "name": "typedViaKeys",
+      "data": true
+    },
+    {
+      "name": "noteAfterKeys",
+      "data": {
+        "ok": true,
+        "value": "NoteStick99"
+      }
+    },
+    {
+      "name": "insertTextDone",
+      "data": true
+    },
+    {
+      "name": "noteAfterInsert",
+      "data": {
+        "ok": true,
+        "value": "NoteStick99"
+      }
+    },
+    {
+      "name": "followVal",
+      "data": {
+        "ok": true,
+        "value": "FollowStick99"
+      }
+    },
+    {
+      "name": "contactVal",
+      "data": {
+        "ok": true,
+        "value": "contactOK"
+      }
+    },
+    {
+      "name": "savedNotes",
+      "data": {
+        "ok": true,
+        "value": "NoteStick99\n2026-12-06 19:47:16\nNoteStick99\n2026-12-06 19:46:56"
+      }
+    },
+    {
+      "name": "summary",
+      "data": {
+        "noteAfterKeys": "NoteStick99",
+        "noteAfterInsert": "NoteStick99",
+        "followVal": "FollowStick99",
+        "contactVal": "contactOK",
+        "savedNotes": "NoteStick99\n2026-12-06 19:47:16\nNoteStick99\n2026-12-06 19:46:56",
+        "fieldState": {
+          "tag": "TEXTAREA",
+          "type": "textarea",
+          "disabled": false,
+          "readOnly": false,
+          "tabIndex": 0,
+          "contentEditable": false,
+          "userSelect": "auto",
+          "pointerEvents": "auto",
+          "display": "block",
+          "visibility": "visible",
+          "opacity": "1",
+          "zIndex": "auto",
+          "rect": {
+            "x": 438,
+            "y": 530,
+            "w": 223.65625,
+            "h": 85
+          },
+          "topElement": {
+            "tag": "TEXTAREA",
+            "id": "crm-note-body",
+            "className": ""
+          },
+          "parentDisabled": false
+        }
+      }
+    }
+  ],
+  "at": 1796586437400
+}

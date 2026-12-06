@@ -1,0 +1,63 @@
+{
+  "name": "ledger-local",
+  "version": "1.0.0",
+  "description": "Simple desktop accounting MVP for expenses and invoices",
+  "main": "electron/main.js",
+  "author": "Ledger Local",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron .",
+    "build:win": "electron-builder --win portable --x64",
+    "dist": "electron-builder --win portable --x64"
+  },
+  "keywords": [
+    "accounting",
+    "expenses",
+    "invoices",
+    "electron"
+  ],
+  "dependencies": {
+    "call-bind-apply-helpers": "^1.0.2",
+    "pdfkit": "0.13.0",
+    "sql.js": "^1.17.0",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.ledgerlocal.app",
+    "productName": "Ledger Local",
+    "copyright": "Copyright © Ledger Local",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**/*",
+      "src/**/*",
+      "package.json",
+      "node_modules/call-bind-apply-helpers/**/*"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "**/node_modules/sql.js/dist/*"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "LedgerLocal-${version}-portable.exe"
+    },
+    "portable": {
+      "artifactName": "LedgerLocal-${version}-portable.exe"
+    }
+  }
+}

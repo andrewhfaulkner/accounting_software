@@ -1,0 +1,37 @@
+{
+  "ui": {
+    "hasTaxTab": true,
+    "overviewTitle": "Texas LLC tax prep · 2026",
+    "hasDisclaimer": true,
+    "filingCount": 8,
+    "hasFranchise": true,
+    "hasSE": true,
+    "hasRecords": true
+  },
+  "books": {
+    "taxYear": 2026,
+    "invoiceCount": 1,
+    "invoiceRevenue": 80000,
+    "expenseCount": 1,
+    "expenseTotal": 12000,
+    "netProfit": 68000,
+    "categories": [
+      "Software"
+    ],
+    "clientCount": 1
+  },
+  "filingKeys": [
+    "federal_income",
+    "federal_estimated_1",
+    "tx_bpp",
+    "federal_estimated_2",
+    "federal_estimated_3",
+    "federal_estimated_4",
+    "tx_pir",
+    "tx_franchise"
+  ],
+  "franchiseUnder": true,
+  "seTotal": 9608.094000000001,
+  "hasPir": true,
+  "ok": true
+}

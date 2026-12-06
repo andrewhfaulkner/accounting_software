@@ -1,0 +1,16 @@
+{
+  "hasPdfBtn": true,
+  "previewUi": {
+    "visible": true,
+    "title": "Invoice #1 PDF",
+    "subtitle": "invoice-1-PDF Preview Co.pdf",
+    "frameSrcKind": "blob",
+    "hasSave": true,
+    "hasOpen": true
+  },
+  "pdfHeader": "%PDF-",
+  "fileName": "invoice-1-PDF Preview Co.pdf",
+  "bytes": 1811,
+  "tempPath": "C:\\Users\\andre\\AppData\\Local\\Temp\\invoice-1-PDF Preview Co.pdf",
+  "previewOk": true
+}

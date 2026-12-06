@@ -1,0 +1,81 @@
+{
+  "summary": {
+    "noteOk": true,
+    "followOk": true,
+    "contactOk": true,
+    "savedOk": true,
+    "validationUsesInApp": true,
+    "typingAfterValidationOk": true,
+    "inAppModalPresent": true,
+    "allOk": true
+  },
+  "log": [
+    {
+      "name": "loaded",
+      "data": true,
+      "at": 1796586575974
+    },
+    {
+      "name": "inAppModalApi",
+      "data": {
+        "notify": "function",
+        "askConfirm": "function",
+        "modal": true
+      },
+      "at": 1796586575978
+    },
+    {
+      "name": "hasNote",
+      "data": true,
+      "at": 1796586577909
+    },
+    {
+      "name": "modalVisible",
+      "data": true,
+      "at": 1796586578186
+    },
+    {
+      "name": "typed",
+      "data": {
+        "note": "NoteStickFinal",
+        "follow": "FollowStickFinal",
+        "contact": "detailOK",
+        "hasFocus": true,
+        "noAlertCalls": true
+      },
+      "at": 1796586579355
+    },
+    {
+      "name": "savedNotes",
+      "data": "NoteStickFinal\n2026-12-06 19:49:39",
+      "at": 1796586580364
+    },
+    {
+      "name": "validationModal",
+      "data": {
+        "visible": true,
+        "text": "Enter a note."
+      },
+      "at": 1796586580680
+    },
+    {
+      "name": "afterValidation",
+      "data": "StillWorks",
+      "at": 1796586581250
+    },
+    {
+      "name": "summary",
+      "data": {
+        "noteOk": true,
+        "followOk": true,
+        "contactOk": true,
+        "savedOk": true,
+        "validationUsesInApp": true,
+        "typingAfterValidationOk": true,
+        "inAppModalPresent": true,
+        "allOk": true
+      },
+      "at": 1796586581251
+    }
+  ]
+}
