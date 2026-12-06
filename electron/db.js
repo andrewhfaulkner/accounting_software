@@ -959,7 +959,16 @@ function createCustomer(payload) {
   if (Array.isArray(payload.contacts)) replaceCustomerContacts(id, payload.contacts);
   if (Array.isArray(payload.accounts)) replaceCustomerAccounts(id, payload.accounts);
   audit('customer', id, 'created');
-  persist();
+  if (crmApi) {
+    crmApi.createDeal({
+      customer_id: id,
+      name: fields.name,
+      stage: 'lead',
+      owner: fields.owner,
+    });
+  } else {
+    persist();
+  }
   return getCustomer(id);
 }
 
