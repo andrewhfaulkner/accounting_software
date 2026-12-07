@@ -17,6 +17,20 @@ function keepExistingBooksFolder() {
 }
 keepExistingBooksFolder();
 
+// Windows ties the taskbar button to the Versa shortcut when this matches
+// build.appId. The window, shortcut, and installer read build/icon.ico.
+if (process.platform === 'win32') {
+  app.setAppUserModelId(require('../package.json').build.appId);
+}
+
+function windowIconPath() {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'icon.ico'),
+    path.join(__dirname, '..', 'build', 'icon.ico'),
+  ];
+  return candidates.find((candidate) => candidate && fs.existsSync(candidate));
+}
+
 function loadExport() {
   return require('./export');
 }
@@ -145,6 +159,7 @@ async function createWindow() {
     minHeight: 680,
     show: false,
     title: 'Versa',
+    icon: windowIconPath(),
     backgroundColor: '#f3f1ec',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

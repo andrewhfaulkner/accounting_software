@@ -52,7 +52,14 @@
       "**/node_modules/call-bind-apply-helpers/**/*"
     ],
     "npmRebuild": false,
+    "extraResources": [
+      {
+        "from": "build/icon.ico",
+        "to": "icon.ico"
+      }
+    ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -74,6 +81,8 @@
       "repo": "accounting_software"
     },
     "nsis": {
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
       "oneClick": false,
       "perMachine": false,
       "allowElevation": true,
