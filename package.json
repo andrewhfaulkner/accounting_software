@@ -5,6 +5,10 @@
   "main": "electron/main.js",
   "author": "Versa",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/andrewhfaulkner/accounting_software.git"
+  },
   "scripts": {
     "start": "electron .",
     "dev": "electron .",
@@ -20,6 +24,7 @@
   ],
   "dependencies": {
     "call-bind-apply-helpers": "^1.0.2",
+    "electron-updater": "^6.8.11",
     "pdfkit": "0.13.0",
     "sql.js": "^1.17.0",
     "xlsx": "^0.18.5"
@@ -62,6 +67,11 @@
           ]
         }
       ]
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "andrewhfaulkner",
+      "repo": "accounting_software"
     },
     "nsis": {
       "oneClick": false,

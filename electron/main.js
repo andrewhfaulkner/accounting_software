@@ -4,6 +4,7 @@ const os = require('os');
 const path = require('path');
 const db = require('./db');
 const secrets = require('./secrets');
+const updates = require('./updates');
 
 // The window and installer say Versa. Books stay in the folder Electron already used
 // for this package so a rename does not open an empty database.
@@ -110,6 +111,15 @@ function buildAppMenu() {
       },
       { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] },
       {
+        label: 'Help',
+        submenu: [
+          {
+            label: 'Check for updates',
+            click: () => checkForAppUpdates(true),
+          },
+        ],
+      },
+      {
         label: 'Settings',
         submenu: [
           {
@@ -156,7 +166,33 @@ async function createWindow() {
   });
 }
 
-app.whenReady().then(createWindow);
+app.whenReady().then(async () => {
+  await createWindow();
+  checkForAppUpdates(false);
+});
+
+function checkForAppUpdates(manual) {
+  let autoUpdater;
+  try {
+    autoUpdater = require('electron-updater').autoUpdater;
+  } catch (_) {
+    if (!manual) return;
+    dialog.showMessageBox({
+      type: 'info',
+      title: 'Versa updates',
+      message: 'This copy of Versa does not include update support.',
+      buttons: ['OK'],
+    }).then(() => restoreRendererFocus()).catch(() => {});
+    return;
+  }
+  updates.startAutoUpdate({
+    app,
+    autoUpdater,
+    dialog,
+    manual,
+    onDialogClosed: () => restoreRendererFocus(),
+  });
+}
 app.on('before-quit', () => {
   try {
     if (typeof db.flushPersist === 'function') db.flushPersist();
