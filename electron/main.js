@@ -5,6 +5,7 @@ const path = require('path');
 const db = require('./db');
 const secrets = require('./secrets');
 const updates = require('./updates');
+const { appUserModelId } = require('./app-id');
 
 // The window and installer say Versa. Books stay in the folder Electron already used
 // for this package so a rename does not open an empty database.
@@ -18,9 +19,10 @@ function keepExistingBooksFolder() {
 keepExistingBooksFolder();
 
 // Windows ties the taskbar button to the Versa shortcut when this matches
-// build.appId. The window, shortcut, and installer read build/icon.ico.
+// build.appId. The packaged package.json drops the build field, so a missing
+// id uses com.ledgerlocal.app instead of crashing at launch.
 if (process.platform === 'win32') {
-  app.setAppUserModelId(require('../package.json').build.appId);
+  app.setAppUserModelId(appUserModelId(require('../package.json')));
 }
 
 function windowIconPath() {
