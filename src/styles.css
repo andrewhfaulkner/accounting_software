@@ -26,8 +26,54 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border-bottom: 1px solid var(--line);
   background: rgba(255, 253, 248, 0.95);
   z-index: 5;
+  -webkit-app-region: drag;
 }
+.topbar button, .topbar input, .topbar select, .topbar textarea, .topbar a { -webkit-app-region: no-drag; }
 .topbar .btn { padding: 4px 10px; }
+.gear-dock {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.gear-panel {
+  min-width: 168px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 14px 36px rgba(29, 42, 36, 0.18);
+}
+.gear-panel button {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: 650;
+}
+.gear-panel button:hover { background: #eef2ee; }
+.gear-panel #win-close { color: var(--danger); }
+.gear-toggle {
+  width: 56px;
+  height: 56px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 10px 24px rgba(31, 107, 74, 0.35);
+}
+.gear-toggle:hover { filter: brightness(1.08); }
 .tabs { grid-column: 2; display: flex; flex-wrap: nowrap; justify-content: center; gap: 2px; }
 .tab {
   border: 1px solid transparent; background: transparent; padding: 4px 8px;

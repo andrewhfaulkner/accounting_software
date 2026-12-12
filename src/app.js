@@ -2794,7 +2794,59 @@ async function switchTab(tab) {
   renderList();
 }
 
+function setGearOpen(open) {
+  const panel = $('gear-panel');
+  const toggle = $('gear-toggle');
+  if (!panel || !toggle) return;
+  panel.classList.toggle('hidden', !open);
+  toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function setMaximizeLabel(maximized) {
+  const button = $('win-maximize');
+  if (button) button.textContent = maximized ? 'Restore' : 'Maximize';
+}
+
+function wireWindowControls() {
+  const controls = window.api && window.api.windowControls;
+  const toggle = $('gear-toggle');
+  if (!controls || !toggle) return;
+  toggle.addEventListener('click', () => {
+    setGearOpen($('gear-panel').classList.contains('hidden'));
+  });
+  document.addEventListener('click', (event) => {
+    const dock = $('gear-dock');
+    if (!dock || dock.contains(event.target)) return;
+    setGearOpen(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') setGearOpen(false);
+  });
+  $('win-minimize').addEventListener('click', () => {
+    setGearOpen(false);
+    controls.minimize();
+  });
+  $('win-maximize').addEventListener('click', async () => {
+    setGearOpen(false);
+    setMaximizeLabel(await controls.toggleMaximize());
+  });
+  $('win-close').addEventListener('click', () => {
+    setGearOpen(false);
+    controls.close();
+  });
+  if (controls.onMaximized) controls.onMaximized(setMaximizeLabel);
+  controls.isMaximized().then(setMaximizeLabel).catch(() => {});
+  const topbar = document.querySelector('.topbar');
+  if (topbar) {
+    topbar.addEventListener('dblclick', (event) => {
+      if (event.target.closest('button, input, select, textarea, a')) return;
+      controls.toggleMaximize().then(setMaximizeLabel).catch(() => {});
+    });
+  }
+}
+
 function wireEvents() {
+  wireWindowControls();
   document.querySelectorAll('.tab').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.tab;

@@ -220,6 +220,7 @@ async function createWindow() {
     title: 'Versa',
     icon: windowIconPath(),
     backgroundColor: '#f3f1ec',
+    frame: false,
     autoHideMenuBar: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -239,11 +240,24 @@ async function createWindow() {
     mainWindow.show();
   });
   mainWindow.loadFile(path.join(__dirname, '..', 'src', 'index.html'));
+  const tellMaximized = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('window:maximized', mainWindow.isMaximized());
+  };
+  mainWindow.on('maximize', tellMaximized);
+  mainWindow.on('unmaximize', tellMaximized);
   mainWindow.on('focus', () => {
     try {
       mainWindow.webContents.focus();
     } catch (_) {}
   });
+}
+
+function withWindow(fn) {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  fn(mainWindow);
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  return mainWindow.isMaximized();
 }
 
 app.whenReady().then(async () => {
@@ -289,6 +303,14 @@ app.on('activate', () => {
 function handle(channel, fn) {
   ipcMain.handle(channel, fn);
 }
+
+handle('window:minimize', () => withWindow((win) => win.minimize()));
+handle('window:toggle-maximize', () => withWindow((win) => {
+  if (win.isMaximized()) win.unmaximize();
+  else win.maximize();
+}));
+handle('window:close', () => withWindow((win) => win.close()));
+handle('window:is-maximized', () => !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized()));
 
 handle('dashboard:get', (_e, year) => db.dashboard(year));
 handle('accounts:list', (_e, opts) => db.listAccounts(opts || {}));

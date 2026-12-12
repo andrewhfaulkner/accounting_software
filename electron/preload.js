@@ -182,4 +182,14 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.removeAllListeners('navigate');
     ipcRenderer.on('navigate', (_event, tab) => handler(tab));
   },
+  windowControls: {
+    minimize: () => ipcRenderer.invoke('window:minimize'),
+    toggleMaximize: () => ipcRenderer.invoke('window:toggle-maximize'),
+    close: () => ipcRenderer.invoke('window:close'),
+    isMaximized: () => ipcRenderer.invoke('window:is-maximized'),
+    onMaximized: (handler) => {
+      ipcRenderer.removeAllListeners('window:maximized');
+      ipcRenderer.on('window:maximized', (_event, maximized) => handler(!!maximized));
+    },
+  },
 });
