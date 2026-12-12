@@ -3130,7 +3130,6 @@ function wireEvents() {
       return switchTab(id);
     });
   });
-  $('btn-export').addEventListener('click', exportExcelWorkbook);
   $('btn-new').addEventListener('click', async () => {
     if (!canCreate()) return;
     if (!(await confirmLeaveNewCustomer())) return;
