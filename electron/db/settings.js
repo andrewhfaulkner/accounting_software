@@ -1,6 +1,7 @@
 const core = require('./core');
 const fs = require('fs');
 const path = require('path');
+const azure = require('../azure');
 const { rowsFrom, queryAll, assertDb, persist, flushPersist, lastId, money, today, currentYear, audit, columnNames, ensureColumn, normalizeCustomerName } = core;
 
 
@@ -12,7 +13,7 @@ function sameFilePath(left, right) {
   return path.resolve(String(left || '')).toLowerCase() === path.resolve(String(right || '')).toLowerCase();
 }
 
-const LINKED_DATABASE_COLUMNS = 'id, name, path, db_url, port, connector, created_at, last_backup_at';
+const LINKED_DATABASE_COLUMNS = 'id, name, path, db_url, port, connector, created_at, last_backup_at, azure_driver, azure_database, azure_connected_at, azure_last_error';
 
 function linkedDatabaseRow(id) {
   return queryAll(
@@ -67,6 +68,30 @@ function linkDatabase({ name, path: filePath, url, port, connector } = {}) {
   );
   persist();
   return linkedDatabaseRow(id);
+}
+
+function markLinkedConnection(id, { ok, driver = '', database = '', error = '' } = {}) {
+  assertDb();
+  const link = linkedDatabaseRow(id);
+  if (!link) throw new Error('Linked database not found');
+  const books = core.databasePath();
+  if (ok) {
+    core.database().run(
+      `UPDATE linked_databases SET azure_driver = ?, azure_database = ?, azure_connected_at = datetime('now'), azure_last_error = '' WHERE id = ?`,
+      [String(driver || '').slice(0, 200), String(database || '').slice(0, 128), link.id]
+    );
+    audit('linked_database', link.id, 'azure_sql_connected', String(database || ''));
+  } else {
+    core.database().run(
+      `UPDATE linked_databases SET azure_last_error = ? WHERE id = ?`,
+      [String(error || 'Azure SQL connection failed').slice(0, 400), link.id]
+    );
+  }
+  persist();
+  if (core.databasePath() !== books) throw new Error('The open books must stay in the local SQLite file.');
+  const saved = linkedDatabaseRow(link.id);
+  if (saved.path !== link.path) throw new Error('The open books must stay in the local SQLite file.');
+  return saved;
 }
 
 function unlinkDatabase(id) {
@@ -131,6 +156,13 @@ function ensureBackupState() {
       remote_last_error TEXT NOT NULL DEFAULT ''
     );
   `);
+  ensureColumn('backup_state', 'azure_tenant', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('backup_state', 'azure_client_id', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('backup_state', 'azure_storage_account', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('backup_state', 'azure_container', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('backup_state', 'azure_backup_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('backup_state', 'azure_last_success_at', 'TEXT');
+  ensureColumn('backup_state', 'azure_last_error', "TEXT NOT NULL DEFAULT ''");
   core.database().run(`INSERT OR IGNORE INTO backup_state (id) VALUES (1)`);
 }
 
@@ -140,7 +172,8 @@ function backupState() {
   return (
     queryAll(
       `SELECT last_local_backup_at, last_local_backup_path, remote_enabled, remote_kind, remote_target,
-              remote_last_success_at, remote_last_error
+              remote_last_success_at, remote_last_error, azure_tenant, azure_client_id,
+              azure_storage_account, azure_container, azure_backup_enabled, azure_last_success_at, azure_last_error
        FROM backup_state WHERE id = 1`
     )[0] || null
   );
@@ -210,6 +243,46 @@ function setRemoteMeta({ enabled = false, kind = '', target = '' } = {}) {
   return backupState();
 }
 
+function setAzureSettings({ tenant = '', clientId = '', storageAccount = '', container = '', backupEnabled = false } = {}) {
+  assertDb();
+  ensureBackupState();
+  const azureTenant = azure.normalizeTenant(tenant);
+  const azureClientId = azure.normalizeClientId(clientId);
+  const account = azure.normalizeStorageAccount(storageAccount);
+  const blobContainer = azure.normalizeContainer(container);
+  const enabled = !!backupEnabled;
+  if (enabled && (!account || !blobContainer)) throw new Error('Enter a storage account and a blob container.');
+  if (enabled && (!azureTenant || !azureClientId)) throw new Error('Enter a tenant ID and an application (client) ID.');
+  const books = core.databasePath();
+  core.database().run(
+    `UPDATE backup_state
+     SET azure_tenant = ?, azure_client_id = ?, azure_storage_account = ?, azure_container = ?, azure_backup_enabled = ?, azure_last_error = ''
+     WHERE id = 1`,
+    [azureTenant, azureClientId, account, blobContainer, enabled ? 1 : 0]
+  );
+  audit('backup', 1, enabled ? 'azure_on' : 'azure_off', account && blobContainer ? `${account}/${blobContainer}` : '');
+  flushPersist();
+  if (core.databasePath() !== books) throw new Error('The open books must stay in the local SQLite file.');
+  return backupState();
+}
+
+function recordAzureBackup({ ok, error = '' } = {}) {
+  assertDb();
+  ensureBackupState();
+  if (ok) {
+    core.database().run(
+      `UPDATE backup_state SET azure_last_success_at = datetime('now'), azure_last_error = '' WHERE id = 1`
+    );
+  } else {
+    core.database().run(
+      `UPDATE backup_state SET azure_last_error = ? WHERE id = 1`,
+      [String(error || 'Azure backup failed').slice(0, 400)]
+    );
+  }
+  flushPersist();
+  return backupState();
+}
+
 function recordRemoteResult({ ok, error = '' } = {}) {
   assertDb();
   ensureBackupState();
@@ -231,6 +304,7 @@ module.exports = {
   listLinkedDatabases,
   externalConnection,
   linkDatabase,
+  markLinkedConnection,
   unlinkDatabase,
   writeBooksCopy,
   backupLinkedDatabase,
@@ -239,5 +313,7 @@ module.exports = {
   backupCompanyFile,
   restoreCompanyFile,
   setRemoteMeta,
+  setAzureSettings,
+  recordAzureBackup,
   recordRemoteResult,
 };

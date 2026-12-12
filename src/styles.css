@@ -314,6 +314,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .logo-actions { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; max-width: 360px; }
 .settings-path { display: block; margin-top: 4px; word-break: break-all; }
+.azure-card { margin: 12px 0; }
+.azure-code { font-size: 1.35rem; letter-spacing: 0.14em; }
 .link-db-form { margin: 12px 0; }
 .link-db-form .field-grid { margin-top: 10px; }
 .link-db-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }

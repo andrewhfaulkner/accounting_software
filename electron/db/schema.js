@@ -379,13 +379,21 @@ function migrate() {
       last_backup_at TEXT,
       db_url TEXT NOT NULL DEFAULT '',
       port INTEGER,
-      connector TEXT NOT NULL DEFAULT ''
+      connector TEXT NOT NULL DEFAULT '',
+      azure_driver TEXT NOT NULL DEFAULT '',
+      azure_database TEXT NOT NULL DEFAULT '',
+      azure_connected_at TEXT,
+      azure_last_error TEXT NOT NULL DEFAULT ''
     );
   `);
 
   ensureColumn('linked_databases', 'db_url', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('linked_databases', 'port', 'INTEGER');
   ensureColumn('linked_databases', 'connector', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('linked_databases', 'azure_driver', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('linked_databases', 'azure_database', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('linked_databases', 'azure_connected_at', 'TEXT');
+  ensureColumn('linked_databases', 'azure_last_error', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('customer_contacts', 'source', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('customer_contacts', 'owner', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('customer_contacts', 'external_crm_id', "TEXT NOT NULL DEFAULT ''");

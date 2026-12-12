@@ -4,6 +4,8 @@ const os = require('os');
 const path = require('path');
 const db = require('./db');
 const secrets = require('./secrets');
+const azure = require('./azure');
+const azureBooks = require('./azure-books');
 const updates = require('./updates');
 const { appUserModelId } = require('./app-id');
 
@@ -51,15 +53,70 @@ function remoteStatus(state) {
 function backupView() {
   const state = db.backupState();
   let hasToken = false;
+  let azureSignIn = { phase: 'idle', signedIn: false, account: '', userCode: '', verificationUri: '', message: '', error: '' };
   try {
     hasToken = !!secrets.readSecret(app.getPath('userData'), safeStorage).token;
+  } catch (_) {}
+  try {
+    azureSignIn = azure.publicStatus(app.getPath('userData'), safeStorage);
   } catch (_) {}
   return {
     ...state,
     remote_enabled: Number(state.remote_enabled) === 1,
     has_token: hasToken,
     status_label: remoteStatus(state),
+    azure_backup_enabled: Number(state.azure_backup_enabled) === 1,
+    azure_signed_in: !!azureSignIn.signedIn,
+    azure_account: azureSignIn.account || '',
+    azure_sign_in: {
+      phase: azureSignIn.phase || 'idle',
+      userCode: azureSignIn.userCode || '',
+      verificationUri: azureSignIn.verificationUri || '',
+      message: azureSignIn.message || '',
+      error: azureSignIn.error || '',
+    },
   };
+}
+
+async function uploadAzureBooks(filePath) {
+  const state = db.backupState();
+  if (!Number(state.azure_backup_enabled)) return { skipped: true };
+  try {
+    const token = await azure.accessToken({
+      dir: app.getPath('userData'),
+      safeStorage,
+      scope: azure.STORAGE_SCOPE,
+      tenant: state.azure_tenant,
+      clientId: state.azure_client_id,
+    });
+    const uploaded = await azureBooks.uploadBackupFile({
+      filePath,
+      booksPath: db.getDatabasePath(),
+      account: state.azure_storage_account,
+      container: state.azure_container,
+      token,
+    });
+    db.recordAzureBackup({ ok: true });
+    return { ok: true, account: uploaded.account, container: uploaded.container, blob: uploaded.blobName };
+  } catch (error) {
+    const message = error.message || 'Azure backup failed';
+    try { db.recordAzureBackup({ ok: false, error: message }); } catch (_) {}
+    return { ok: false, error: message };
+  }
+}
+
+async function connectAzureLink(link) {
+  const books = db.getDatabasePath();
+  const token = await azure.accessToken({
+    dir: app.getPath('userData'),
+    safeStorage,
+    scope: azure.SQL_SCOPE,
+    tenant: db.backupState().azure_tenant,
+    clientId: db.backupState().azure_client_id,
+  });
+  const opened = await azureBooks.openLinkedSql({ link, booksPath: books, token });
+  if (db.getDatabasePath() !== books) throw new Error('The open books must stay in the local SQLite file.');
+  return opened;
 }
 
 async function uploadRemoteSnapshot() {
@@ -342,7 +399,35 @@ handle('company:clearLogo', () => db.clearCompanyLogo());
 handle('audit:list', (_e, limit) => db.listAuditEvents({ limit }));
 handle('db:path', () => db.getDatabasePath());
 handle('settings:links', () => db.listLinkedDatabases());
-handle('settings:link', (_e, p) => db.linkDatabase(p || {}));
+handle('settings:link', async (_e, p) => {
+  const books = db.getDatabasePath();
+  const plan = azure.planSqlConnection(p || {});
+  let connected = null;
+  if (plan.azure) connected = await connectAzureLink(p || {});
+  const row = db.linkDatabase(p || {});
+  if (db.getDatabasePath() !== books) throw new Error('The open books must stay in the local SQLite file.');
+  if (!connected) return row;
+  return db.markLinkedConnection(row.id, {
+    ok: true,
+    driver: connected.plan.driver,
+    database: connected.info.database || connected.plan.database,
+  });
+});
+handle('settings:connect', async (_e, id) => {
+  const link = db.linkedDatabaseRow(id);
+  if (!link) throw new Error('Linked database not found');
+  try {
+    const connected = await connectAzureLink(link);
+    return db.markLinkedConnection(link.id, {
+      ok: true,
+      driver: connected.plan.driver,
+      database: connected.info.database || connected.plan.database,
+    });
+  } catch (error) {
+    db.markLinkedConnection(link.id, { ok: false, error: error.message || 'Azure SQL connection failed' });
+    throw error;
+  }
+});
 handle('settings:unlink', (_e, id) => db.unlinkDatabase(id));
 handle('settings:backup', (_e, id) => db.backupLinkedDatabase(id));
 handle('settings:backupAll', () => db.backupAllLinkedDatabases());
@@ -370,7 +455,8 @@ handle('settings:backupState', () => backupView());
 handle('settings:backupNow', async (_e, dest) => {
   const saved = db.backupCompanyFile(dest || '');
   const remote = await uploadRemoteSnapshot();
-  return { ...saved, remote, ...backupView() };
+  const azureBackup = await uploadAzureBooks(saved.path);
+  return { ...saved, remote, azure: azureBackup, ...backupView() };
 });
 handle('settings:restore', (_e, filePath) => db.restoreCompanyFile(filePath));
 handle('settings:pickRestore', async () => {
@@ -390,6 +476,30 @@ handle('settings:remoteSave', (_e, payload = {}) => {
     secrets.writeSecret(app.getPath('userData'), { ...current, token: String(payload.token) }, safeStorage);
   }
   return backupView() || saved;
+});
+handle('settings:azureSave', (_e, payload = {}) => {
+  db.setAzureSettings(payload || {});
+  return backupView();
+});
+handle('azure:startSignIn', async () => {
+  const state = db.backupState();
+  const status = await azure.beginSignIn({
+    tenant: state.azure_tenant,
+    clientId: state.azure_client_id,
+    dir: app.getPath('userData'),
+    safeStorage,
+  });
+  const url = azure.allowedVerificationUrl(status.verificationUri);
+  if (url) shell.openExternal(url).catch(() => {});
+  return backupView();
+});
+handle('azure:cancelSignIn', () => {
+  azure.cancelSignIn();
+  return backupView();
+});
+handle('azure:signOut', () => {
+  azure.signOut(app.getPath('userData'), safeStorage);
+  return backupView();
 });
 handle('contracts:list', (_e, f) => db.listContracts(f || {}));
 handle('contracts:get', (_e, id) => db.getContract(id));

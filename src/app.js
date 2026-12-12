@@ -204,6 +204,12 @@ function askSaveOrExit(message) {
 
 let pendingNewCustomer = null;
 let pendingDatabaseLink = null;
+let azurePoll = null;
+
+function isAzureSqlUrl(url) {
+  const host = String(url || '').trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split('/')[0].split('?')[0].replace(/:\d+$/, '');
+  return /^[a-z0-9][a-z0-9.-]*\.database\.windows\.net$/i.test(host);
+}
 
 function stashLinkDraft() {
   if (!pendingDatabaseLink || !$('link-name')) return;
@@ -225,15 +231,25 @@ function linkedConnectionLine(link) {
   return `<div class="meta">${bits.join(' · ')}</div>`;
 }
 
+function azureLinkStatus(link) {
+  if (!isAzureSqlUrl(link.db_url)) return '';
+  if (link.azure_connected_at && !link.azure_last_error) {
+    const database = link.azure_database ? ` · ${escapeHtml(link.azure_database)}` : '';
+    return `<div class="meta">Azure SQL connected${database}. The open books stay in the local file.</div>`;
+  }
+  if (link.azure_last_error) return `<div class="meta">Azure SQL: ${escapeHtml(link.azure_last_error)}</div>`;
+  return '<div class="meta">Azure SQL not connected yet. The open books stay in the local file.</div>';
+}
+
 function linkDatabaseForm(pending) {
   return `<form id="link-db-form" class="record-card link-db-form">
     <strong>External database</strong>
-    <p class="muted">Database URL, port, and connector are saved with this link.</p>
+    <p class="muted">For Azure SQL, the URL is the server host, the port is usually 1433, and the connector is the ODBC driver plus the database name. Versa connects with your Azure sign-in. The books you are working in stay in the local SQLite file.</p>
     <div class="field-grid">
       <label class="field">Name<input id="link-name" value="${escapeHtml(pending.name || '')}" autocomplete="off" /></label>
-      <label class="field">Database URL<input id="link-url" value="${escapeHtml(pending.url || '')}" placeholder="db.example.com" autocomplete="off" /></label>
-      <label class="field">Port<input id="link-port" type="number" min="1" max="65535" step="1" value="${escapeHtml(pending.port || '')}" inputmode="numeric" /></label>
-      <label class="field">Connector<input id="link-connector" value="${escapeHtml(pending.connector || '')}" placeholder="postgres" autocomplete="off" /></label>
+      <label class="field">Database URL<input id="link-url" value="${escapeHtml(pending.url || '')}" placeholder="yourserver.database.windows.net" autocomplete="off" /></label>
+      <label class="field">Port<input id="link-port" type="number" min="1" max="65535" step="1" value="${escapeHtml(pending.port || '')}" placeholder="1433" inputmode="numeric" /></label>
+      <label class="field">Connector<input id="link-connector" value="${escapeHtml(pending.connector || '')}" placeholder="ODBC Driver 18 for SQL Server;Database=books" autocomplete="off" /></label>
     </div>
     <div class="muted">File</div>
     <strong class="settings-path">${escapeHtml(pending.path || '')}</strong>
@@ -2194,6 +2210,72 @@ function formatBackupTime(value) {
   }).format(date)} ET`;
 }
 
+function azureSettingsCard(backup) {
+  const signIn = (backup && backup.azure_sign_in) || {};
+  const pending = signIn.phase === 'pending';
+  const device = pending
+    ? `<div class="alert-banner" id="azure-device">
+        <div>Enter this code at ${escapeHtml(signIn.verificationUri || 'https://microsoft.com/devicelogin')}</div>
+        <strong class="azure-code">${escapeHtml(signIn.userCode || '')}</strong>
+        <div class="muted">${escapeHtml(signIn.message || '')}</div>
+      </div>`
+    : '';
+  const problem = !pending && signIn.error ? `<div class="alert-banner bad">${escapeHtml(signIn.error)}</div>` : '';
+  const who = backup && backup.azure_signed_in
+    ? `Signed in${backup.azure_account ? ` as ${escapeHtml(backup.azure_account)}` : ''}.`
+    : 'Not signed in.';
+  let blob = 'Azure Blob upload is off.';
+  if (backup && backup.azure_backup_enabled) {
+    if (backup.azure_last_error) blob = `Azure Blob backup failed — ${escapeHtml(backup.azure_last_error)}`;
+    else if (backup.azure_last_success_at) blob = `Azure Blob backup on — last success ${escapeHtml(formatBackupTime(backup.azure_last_success_at))}`;
+    else blob = 'Azure Blob backup on — not run yet.';
+  }
+  return `<div class="record-card azure-card">
+    <strong>Azure</strong>
+    <p class="muted">Sign in with a device code. Tokens stay on this computer, outside the books file. Leave tenant, application ID, storage account, and container empty until you have them. Versa does not ship with Azure credentials. The app registration is a public client (device code, Azure Storage, and Azure SQL) and has no client secret. Backup Now still writes the local SQLite copy first.</p>
+    ${device}
+    ${problem}
+    <div class="field-grid">
+      <label class="field">Tenant ID<input id="azure-tenant" value="${escapeHtml((backup && backup.azure_tenant) || '')}" placeholder="Directory (tenant) ID" autocomplete="off" /></label>
+      <label class="field">Application (client) ID<input id="azure-client" value="${escapeHtml((backup && backup.azure_client_id) || '')}" placeholder="Public client application ID" autocomplete="off" /></label>
+      <label class="field">Storage account<input id="azure-account" value="${escapeHtml((backup && backup.azure_storage_account) || '')}" placeholder="Storage account name" autocomplete="off" /></label>
+      <label class="field">Blob container<input id="azure-container" value="${escapeHtml((backup && backup.azure_container) || '')}" placeholder="Container name" autocomplete="off" /></label>
+      <label class="field checkbox-field full"><input id="azure-backup-on" type="checkbox" ${backup && backup.azure_backup_enabled ? 'checked' : ''}/> Upload the SQLite books to Azure Blob on Backup Now</label>
+    </div>
+    <div class="meta">${who}</div>
+    <div class="meta">${blob}</div>
+    <div class="detail-actions">
+      <button type="button" class="btn ghost" id="azure-save">Save Azure settings</button>
+      ${pending ? '<button type="button" class="btn ghost" id="azure-cancel">Cancel sign-in</button>' : '<button type="button" class="btn ghost" id="azure-sign-in">Sign in</button>'}
+      ${backup && backup.azure_signed_in ? '<button type="button" class="btn ghost" id="azure-sign-out">Sign out</button>' : ''}
+    </div>
+  </div>`;
+}
+
+function ensureAzurePoll() {
+  if (azurePoll) return;
+  azurePoll = setInterval(async () => {
+    try {
+      const status = await window.api.settings.backupState();
+      const phase = status && status.azure_sign_in && status.azure_sign_in.phase;
+      if (phase === 'pending') return;
+      clearInterval(azurePoll);
+      azurePoll = null;
+      if (state.tab === 'settings') await renderSettings();
+    } catch (_) {}
+  }, 2000);
+}
+
+function azureFormPayload() {
+  return {
+    tenant: $('azure-tenant').value.trim(),
+    clientId: $('azure-client').value.trim(),
+    storageAccount: $('azure-account').value.trim(),
+    container: $('azure-container').value.trim(),
+    backupEnabled: $('azure-backup-on').checked,
+  };
+}
+
 async function renderSettings() {
   const links = await window.api.settings.list();
   const booksPath = await window.api.dbPath();
@@ -2206,9 +2288,11 @@ async function renderSettings() {
               <strong>${escapeHtml(link.name)}</strong>
               <div class="settings-path">${escapeHtml(link.path)}</div>
               ${linkedConnectionLine(link)}
+              ${azureLinkStatus(link)}
               <div class="meta">Last backup ${escapeHtml(formatBackupTime(link.last_backup_at))}</div>
             </div>
             <div class="detail-actions">
+              ${isAzureSqlUrl(link.db_url) ? `<button type="button" class="btn ghost" data-connect-link="${link.id}">Test connection</button>` : ''}
               <button type="button" class="btn ghost" data-backup-link="${link.id}">Back up</button>
               <button type="button" class="btn danger" data-remove-link="${link.id}">Remove</button>
             </div>
@@ -2231,6 +2315,7 @@ async function renderSettings() {
      <div class="detail-actions">
        <button type="button" class="btn ghost" id="settings-restore">Restore from backup</button>
      </div>
+     ${azureSettingsCard(backup)}
      <details class="more-details">
        <summary>Remote backup</summary>
        <p class="muted">Optional. A failed remote copy never blocks Backup Now. The access token stays in the OS keychain, not in the books file.</p>
@@ -2327,7 +2412,12 @@ async function renderSettings() {
       const result = await window.api.settings.backupNow();
       if (result.canceled) return;
       const remoteNote = result.remote && result.remote.ok === false ? `\nRemote backup failed — ${result.remote.error}` : '';
-      await notify(`Backup saved to:\n${result.path}${remoteNote}`);
+      const azureNote = result.azure && result.azure.ok === false
+        ? `\nAzure backup failed — ${result.azure.error}`
+        : result.azure && result.azure.ok
+          ? `\nAzure Blob: ${result.azure.account}/${result.azure.container}/${result.azure.blob}`
+          : '';
+      await notify(`Backup saved to:\n${result.path}${remoteNote}${azureNote}`);
       await renderSettings();
     } catch (error) {
       await notify(error.message);
@@ -2348,6 +2438,48 @@ async function renderSettings() {
       await notify(error.message);
     }
   });
+  $('azure-save').addEventListener('click', async () => {
+    try {
+      await window.api.settings.azureSave(azureFormPayload());
+      await notify('Azure settings saved.');
+      await renderSettings();
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
+  if ($('azure-sign-in')) {
+    $('azure-sign-in').addEventListener('click', async () => {
+      try {
+        await window.api.settings.azureSave(azureFormPayload());
+        await window.api.azure.startSignIn();
+        await renderSettings();
+        ensureAzurePoll();
+      } catch (error) {
+        await notify(error.message);
+      }
+    });
+  }
+  if ($('azure-cancel')) {
+    $('azure-cancel').addEventListener('click', async () => {
+      try {
+        await window.api.azure.cancelSignIn();
+        await renderSettings();
+      } catch (error) {
+        await notify(error.message);
+      }
+    });
+  }
+  if ($('azure-sign-out')) {
+    $('azure-sign-out').addEventListener('click', async () => {
+      try {
+        await window.api.azure.signOut();
+        await notify('Signed out of Azure on this computer. The local books are unchanged.');
+        await renderSettings();
+      } catch (error) {
+        await notify(error.message);
+      }
+    });
+  }
   $('remote-save').addEventListener('click', async () => {
     try {
       await window.api.settings.remoteSave({
@@ -2385,11 +2517,15 @@ async function renderSettings() {
     stashLinkDraft();
     const backupId = event.target.dataset.backupLink;
     const removeId = event.target.dataset.removeLink;
-    if (!backupId && !removeId) return;
-    const link = links.find((item) => String(item.id) === String(backupId || removeId));
+    const connectId = event.target.dataset.connectLink;
+    if (!backupId && !removeId && !connectId) return;
+    const link = links.find((item) => String(item.id) === String(backupId || removeId || connectId));
     if (!link) return;
     try {
-      if (backupId) {
+      if (connectId) {
+        await window.api.settings.connect(link.id);
+        await notify(`Connected to Azure SQL at ${link.db_url}. The open books stay in the local file.`);
+      } else if (backupId) {
         const ok = await askConfirm(`Back up the local books to ${link.name}? This replaces the file at ${link.path}.`);
         if (!ok) return;
         await window.api.settings.backup(link.id);
@@ -2402,8 +2538,10 @@ async function renderSettings() {
       await renderSettings();
     } catch (error) {
       await notify(error.message);
+      if (state.tab === 'settings') await renderSettings();
     }
   });
+  if (backup.azure_sign_in && backup.azure_sign_in.phase === 'pending') ensureAzurePoll();
 }
 
 function showEmptyDetail() {

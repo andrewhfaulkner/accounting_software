@@ -159,6 +159,13 @@ contextBridge.exposeInMainWorld('api', {
     restore: (filePath) => ipcRenderer.invoke('settings:restore', filePath),
     pickRestore: () => ipcRenderer.invoke('settings:pickRestore'),
     remoteSave: (p) => ipcRenderer.invoke('settings:remoteSave', p),
+    azureSave: (p) => ipcRenderer.invoke('settings:azureSave', p),
+    connect: (id) => ipcRenderer.invoke('settings:connect', id),
+  },
+  azure: {
+    startSignIn: () => ipcRenderer.invoke('azure:startSignIn'),
+    cancelSignIn: () => ipcRenderer.invoke('azure:cancelSignIn'),
+    signOut: () => ipcRenderer.invoke('azure:signOut'),
   },
   contracts: {
     list: (f) => ipcRenderer.invoke('contracts:list', f),
