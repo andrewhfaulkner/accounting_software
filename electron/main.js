@@ -271,15 +271,14 @@ function checkForAppUpdates(manual) {
     autoUpdater = require('electron-updater').autoUpdater;
   } catch (_) {
     if (!manual) return;
-    dialog.showMessageBox({
+    return dialog.showMessageBox({
       type: 'info',
       title: 'Versa updates',
       message: 'This copy of Versa does not include update support.',
       buttons: ['OK'],
     }).then(() => restoreRendererFocus()).catch(() => {});
-    return;
   }
-  updates.startAutoUpdate({
+  return updates.startAutoUpdate({
     app,
     autoUpdater,
     dialog,
@@ -304,6 +303,8 @@ function handle(channel, fn) {
   ipcMain.handle(channel, fn);
 }
 
+handle('app:version', () => app.getVersion());
+handle('updates:check', () => checkForAppUpdates(true));
 handle('window:minimize', () => withWindow((win) => win.minimize()));
 handle('window:toggle-maximize', () => withWindow((win) => {
   if (win.isMaximized()) win.unmaximize();

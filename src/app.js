@@ -164,6 +164,7 @@ const state = {
   stages: [],
   pendingStage: '',
   subs: { sales: 'customers', books: 'invoices', company: 'company', tax: 'reports', work: 'work' },
+  settingsPane: 'visuals',
   quotes: [],
   workCustomerId: null,
 };
@@ -549,6 +550,37 @@ function companySectionLinksHtml() {
     .join('');
 }
 
+const SETTINGS_PANES = [
+  ['visuals', 'Visuals'],
+  ['database', 'Database Backup'],
+  ['updates', 'Automatic Updates'],
+  ['dates', 'Dates'],
+  ['safety', 'Safety'],
+];
+
+function settingsPaneId() {
+  return SETTINGS_PANES.some(([id]) => id === state.settingsPane) ? state.settingsPane : 'visuals';
+}
+
+function mountSettingsSectionLinks(root) {
+  if (!root || state.tab !== 'settings' || root.querySelector('[data-settings-pane]')) return;
+  const pane = settingsPaneId();
+  const block = document.createElement('div');
+  block.className = 'section-links';
+  block.innerHTML = SETTINGS_PANES.map(
+    ([id, label]) =>
+      `<button type="button" class="list-item section-link ${pane === id ? 'active' : ''}" data-settings-pane="${id}"><div class="title">${label}</div></button>`
+  ).join('');
+  root.prepend(block);
+  block.querySelectorAll('[data-settings-pane]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      state.settingsPane = button.dataset.settingsPane;
+      renderList();
+      await renderSettings();
+    });
+  });
+}
+
 function mountCompanySectionLinks(root) {
   if (!root || activeSection() !== 'company' || root.querySelector('[data-section-tab]')) return;
   const block = document.createElement('div');
@@ -621,6 +653,7 @@ function renderToolbar() {
 function renderList() {
   if (uiHooks.renderList && uiHooks.renderList()) {
     mountCompanySectionLinks($('list-root'));
+    mountSettingsSectionLinks($('list-root'));
     return;
   }
   const root = $('list-root');
@@ -702,6 +735,7 @@ function renderList() {
     });
   });
   mountCompanySectionLinks(root);
+  mountSettingsSectionLinks(root);
 }
 
 async function renderCompanyProfile() {
@@ -2490,20 +2524,26 @@ async function renderSettings() {
         .join('')
     : '<p class="muted">No external databases linked yet.</p>';
   const prefs = loadAppPrefs();
+  const pane = settingsPaneId();
+  state.settingsPane = pane;
+  const paneLabel = SETTINGS_PANES.find(([id]) => id === pane)[1];
+  let appVersion = '';
+  if (pane === 'updates' && window.api.updates) {
+    try {
+      appVersion = await window.api.updates.version();
+    } catch (_) {
+      appVersion = '';
+    }
+  }
   const themeButton = (id, label) =>
     `<button type="button" class="theme-choice ${prefs.theme === id ? 'active' : ''}" data-theme-choice="${id}" aria-pressed="${prefs.theme === id ? 'true' : 'false'}">${label}</button>`;
   const swatches = PRIMARY_COLORS.map(
     (color) =>
       `<button type="button" class="color-swatch ${prefs.accent === color.id ? 'active' : ''}" data-accent-choice="${color.id}" style="--swatch:${color.accent}" aria-label="${escapeHtml(color.label)}" title="${escapeHtml(color.label)}" aria-pressed="${prefs.accent === color.id ? 'true' : 'false'}"></button>`
   ).join('');
-  $('detail-root').innerHTML = detailShell(
-    'Settings',
-    '',
-    `<p class="muted">Preferences for this computer. Legal name, address, EIN, and logo stay on the Company tab.</p>
-     <section class="settings-group" aria-labelledby="settings-app-heading">
-       <h3 id="settings-app-heading" class="section-title">Application</h3>
+  const visualsBody = `<section class="settings-group" aria-labelledby="settings-visuals-heading">
+       <h3 id="settings-visuals-heading" class="section-title">Appearance</h3>
        <div class="settings-block">
-         <strong>Appearance</strong>
          <div class="field">Color mode</div>
          <div class="theme-toggle" role="group" aria-label="Color mode">
            ${themeButton('light', 'Light mode')}
@@ -2512,8 +2552,10 @@ async function renderSettings() {
          <div class="field">Primary color</div>
          <div class="color-swatches" role="group" aria-label="Primary color">${swatches}</div>
        </div>
+     </section>`;
+  const datesBody = `<section class="settings-group" aria-labelledby="settings-dates-heading">
+       <h3 id="settings-dates-heading" class="section-title">Dates and amounts</h3>
        <div class="settings-block">
-         <strong>Dates and amounts</strong>
          <div class="field-grid">
            <label class="field">Date format
              <select id="pref-date">
@@ -2531,8 +2573,10 @@ async function renderSettings() {
          </div>
          <p class="muted">Lists, the dashboard, and journal lines use this date format. Date fields you type in stay year-month-day.</p>
        </div>
+     </section>`;
+  const safetyBody = `<section class="settings-group" aria-labelledby="settings-safety-heading">
+       <h3 id="settings-safety-heading" class="section-title">Safety and startup</h3>
        <div class="settings-block">
-         <strong>Safety and startup</strong>
          <div class="field-grid">
            <label class="field checkbox-field full"><input id="pref-confirm-delete" type="checkbox" ${prefs.confirmDelete ? 'checked' : ''}/> Ask before deleting a record</label>
            <label class="field">Backup reminder
@@ -2553,8 +2597,21 @@ async function renderSettings() {
          </div>
          <p class="muted">Restore, backup, and removing a database link still ask. The reminder appears on the dashboard.</p>
        </div>
-     </section>
-     <section class="settings-group" aria-labelledby="settings-db-heading">
+     </section>`;
+  const updatesBody = `<section class="settings-group" aria-labelledby="settings-updates-heading">
+       <h3 id="settings-updates-heading" class="section-title">GitHub releases</h3>
+       <div class="settings-block">
+         <p class="muted">Installed Versa checks GitHub Releases and downloads a newer setup. Check for updates runs that check.</p>
+         <div class="record-card">
+           <div class="muted">Current version</div>
+           <strong>${escapeHtml(appVersion || 'Unknown')}</strong>
+         </div>
+         <div class="detail-actions">
+           <button type="button" class="btn primary" id="settings-check-updates">Check for updates</button>
+         </div>
+       </div>
+     </section>`;
+  const databaseBody = `<section class="settings-group" aria-labelledby="settings-db-heading">
        <h3 id="settings-db-heading" class="section-title">Database</h3>
        <div class="settings-block">
          <strong>Local database</strong>
@@ -2612,7 +2669,19 @@ async function renderSettings() {
          <strong>PDFs</strong>
          <p class="muted">Invoice PDF is on each invoice. A contract summary PDF is saved from that contract. Those files are separate from the Excel workbook.</p>
        </div>
-     </section>`,
+     </section>`;
+  const paneBody = {
+    visuals: visualsBody,
+    database: databaseBody,
+    updates: updatesBody,
+    dates: datesBody,
+    safety: safetyBody,
+  }[pane];
+  $('detail-root').innerHTML = detailShell(
+    paneLabel,
+    '',
+    `<p class="muted">Preferences for this computer. Legal name, address, EIN, and logo stay on the Company tab.</p>
+     ${paneBody}`,
     'wide settings-page'
   );
 
@@ -2629,27 +2698,49 @@ async function renderSettings() {
         await renderSettings();
       });
     });
-    $('pref-date').addEventListener('change', async () => {
-      saveAppPrefs({ dateFormat: $('pref-date').value });
+    const datePref = $('pref-date');
+    if (datePref) datePref.addEventListener('change', async () => {
+      saveAppPrefs({ dateFormat: datePref.value });
       renderList();
       await renderSettings();
     });
-    $('pref-negative').addEventListener('change', async () => {
-      saveAppPrefs({ negativeStyle: $('pref-negative').value });
+    const negativePref = $('pref-negative');
+    if (negativePref) negativePref.addEventListener('change', async () => {
+      saveAppPrefs({ negativeStyle: negativePref.value });
       renderList();
       await renderSettings();
     });
-    $('pref-confirm-delete').addEventListener('change', () => {
-      saveAppPrefs({ confirmDelete: $('pref-confirm-delete').checked });
+    const confirmPref = $('pref-confirm-delete');
+    if (confirmPref) confirmPref.addEventListener('change', () => {
+      saveAppPrefs({ confirmDelete: confirmPref.checked });
     });
-    $('pref-backup-reminder').addEventListener('change', () => {
-      saveAppPrefs({ backupReminderDays: Number($('pref-backup-reminder').value) });
+    const reminderPref = $('pref-backup-reminder');
+    if (reminderPref) reminderPref.addEventListener('change', () => {
+      saveAppPrefs({ backupReminderDays: Number(reminderPref.value) });
     });
-    $('pref-startup').addEventListener('change', () => {
-      saveAppPrefs({ startup: $('pref-startup').value });
+    const startupPref = $('pref-startup');
+    if (startupPref) startupPref.addEventListener('change', () => {
+      saveAppPrefs({ startup: startupPref.value });
     });
   }
   wireAppPreferenceControls();
+  const checkUpdates = $('settings-check-updates');
+  if (checkUpdates) {
+    checkUpdates.addEventListener('click', async () => {
+      checkUpdates.disabled = true;
+      try {
+        await window.api.updates.check();
+      } catch (error) {
+        await notify(error.message);
+      } finally {
+        checkUpdates.disabled = false;
+      }
+    });
+  }
+  const bind = (id, type, listener) => {
+    const node = $(id);
+    if (node) node.addEventListener(type, listener);
+  };
 
   async function linkChosen(chosen) {
     if (!chosen || chosen.canceled || !chosen.path) return;
@@ -2663,11 +2754,13 @@ async function renderSettings() {
       port: draft.port || '',
       connector: draft.connector || '',
     };
+    state.settingsPane = 'database';
     await renderSettings();
-    $('link-url').focus();
+    const urlField = $('link-url');
+    if (urlField) urlField.focus();
   }
 
-  $('settings-link').addEventListener('click', async () => {
+  bind('settings-link', 'click', async () => {
     try {
       stashLinkDraft();
       await linkChosen(await window.api.settings.pick());
@@ -2675,7 +2768,7 @@ async function renderSettings() {
       await notify(error.message);
     }
   });
-  $('settings-new').addEventListener('click', async () => {
+  bind('settings-new', 'click', async () => {
     try {
       stashLinkDraft();
       await linkChosen(await window.api.settings.pickNew());
@@ -2742,10 +2835,10 @@ async function renderSettings() {
       await notify(error.message);
     }
   }
-  $('settings-backup-now').addEventListener('click', runBackupNow);
-  $('settings-export-sqlite').addEventListener('click', runBackupNow);
-  $('settings-export-excel').addEventListener('click', () => exportExcelWorkbook());
-  $('settings-restore').addEventListener('click', async () => {
+  bind('settings-backup-now', 'click', runBackupNow);
+  bind('settings-export-sqlite', 'click', runBackupNow);
+  bind('settings-export-excel', 'click', () => exportExcelWorkbook());
+  bind('settings-restore', 'click', async () => {
     const ok = await askConfirm(
       'Restore replaces the open books with the file you choose. Versa saves a safety copy beside the current file first. Close every other copy of Versa before continuing.'
     );
@@ -2760,7 +2853,7 @@ async function renderSettings() {
       await notify(error.message);
     }
   });
-  $('azure-save').addEventListener('click', async () => {
+  bind('azure-save', 'click', async () => {
     try {
       await window.api.settings.azureSave(azureFormPayload());
       await notify('Azure settings saved.');
@@ -2802,7 +2895,7 @@ async function renderSettings() {
       }
     });
   }
-  $('remote-save').addEventListener('click', async () => {
+  bind('remote-save', 'click', async () => {
     try {
       await window.api.settings.remoteSave({
         enabled: $('remote-on').checked,
@@ -2816,7 +2909,7 @@ async function renderSettings() {
       await notify(error.message);
     }
   });
-  $('settings-backup-all').addEventListener('click', async () => {
+  bind('settings-backup-all', 'click', async () => {
     stashLinkDraft();
     if (!links.length) {
       await notify('Link a database before backing up.');
@@ -2835,7 +2928,7 @@ async function renderSettings() {
       await renderSettings();
     }
   });
-  $('settings-links').addEventListener('click', async (event) => {
+  bind('settings-links', 'click', async (event) => {
     stashLinkDraft();
     const backupId = event.target.dataset.backupLink;
     const removeId = event.target.dataset.removeLink;
@@ -3046,7 +3139,7 @@ function activeSection() {
 function syncListPane() {
   const workspace = document.querySelector('.workspace');
   if (!workspace) return;
-  workspace.classList.toggle('list-hidden', state.tab === 'dashboard' || state.tab === 'settings');
+  workspace.classList.toggle('list-hidden', state.tab === 'dashboard');
 }
 
 function renderSubnav() {

@@ -146,6 +146,10 @@ contextBridge.exposeInMainWorld('api', {
   },
   exportExcel: () => ipcRenderer.invoke('export:excel'),
   dbPath: () => ipcRenderer.invoke('db:path'),
+  updates: {
+    version: () => ipcRenderer.invoke('app:version'),
+    check: () => ipcRenderer.invoke('updates:check'),
+  },
   settings: {
     list: () => ipcRenderer.invoke('settings:links'),
     link: (p) => ipcRenderer.invoke('settings:link', p),
