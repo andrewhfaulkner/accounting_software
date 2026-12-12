@@ -1,6 +1,11 @@
 window.installCrmUi = function installCrmUi(app) {
   const { state, $, escapeHtml, detailShell, money, today, notify, askConfirm, refreshList, showSelectedDetail, renderList, switchTab, confirmLeaveNewCustomer } = app;
 
+  function shownDate(value) {
+    const format = window.versaFormatDate;
+    return escapeHtml(format ? format(value) : value ?? '');
+  }
+
   function isBoardTab() {
     return state.tab === 'pipeline' || state.tab === 'kanban';
   }
@@ -217,7 +222,7 @@ window.installCrmUi = function installCrmUi(app) {
              <div class="mini-list">${deal.expenses
                .map(
                  (expense) =>
-                   `<div class="record-card">${escapeHtml(expense.date)} · ${money.format(expense.amount)} · ${escapeHtml(expense.category || '')}</div>`
+                   `<div class="record-card">${shownDate(expense.date)} · ${money.format(expense.amount)} · ${escapeHtml(expense.category || '')}</div>`
                )
                .join('')}</div>`
           : ''
@@ -251,7 +256,7 @@ window.installCrmUi = function installCrmUi(app) {
           .map(
             (activity) => `<div class="record-card">
             <strong>${escapeHtml(activity.activity_type)}</strong> · ${escapeHtml(activity.subject || '')}
-            <div class="meta">${escapeHtml(activity.due_date || activity.created_at || '')} · ${escapeHtml(activity.status)}${activity.overdue ? ' · overdue' : ''}</div>
+            <div class="meta">${shownDate(activity.due_date || activity.created_at || '')} · ${escapeHtml(activity.status)}${activity.overdue ? ' · overdue' : ''}</div>
             <div>${escapeHtml(activity.body || '')}</div>
             ${
               activity.status === 'open'
@@ -585,7 +590,7 @@ window.installCrmUi = function installCrmUi(app) {
        ${(summary.openTasks || [])
          .map(
            (task) =>
-             `<div class="record-card"><strong>${escapeHtml(task.subject || 'Task')}</strong><div class="meta">Due ${escapeHtml(task.due_date || 'unset')}${task.overdue ? ' · overdue' : ''}</div></div>`
+             `<div class="record-card"><strong>${escapeHtml(task.subject || 'Task')}</strong><div class="meta">Due ${task.due_date ? shownDate(task.due_date) : 'unset'}${task.overdue ? ' · overdue' : ''}</div></div>`
          )
          .join('') || '<p class="muted">No open tasks.</p>'}`
     );

@@ -1,7 +1,145 @@
-const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const APP_PREFS_KEY = 'versa.appPrefs.v1';
+const PRIMARY_COLORS = [
+  { id: 'forest', label: 'Forest', accent: '#1f6b4a', soft: '#e4f1ea' },
+  { id: 'navy', label: 'Navy', accent: '#1e4d7b', soft: '#e3eef8' },
+  { id: 'slate', label: 'Slate', accent: '#2f5f8a', soft: '#e6eef6' },
+  { id: 'wine', label: 'Wine', accent: '#7a3048', soft: '#f6e8ed' },
+  { id: 'copper', label: 'Copper', accent: '#8a5a2b', soft: '#f6eee4' },
+  { id: 'ink', label: 'Ink', accent: '#243038', soft: '#e7ebed' },
+];
+const DEFAULT_APP_PREFS = {
+  theme: 'light',
+  accent: 'forest',
+  dateFormat: 'iso',
+  negativeStyle: 'minus',
+  confirmDelete: true,
+  backupReminderDays: 0,
+  startup: 'dashboard',
+  lastTab: 'dashboard',
+};
+const START_TABS = new Set([
+  'dashboard',
+  'customers',
+  'pipeline',
+  'quotes',
+  'invoices',
+  'expenses',
+  'vendors',
+  'ledger',
+  'company',
+  'accounts',
+  'products',
+  'settings',
+  'reports',
+  'salestax',
+  'compliance',
+  'work',
+  'work-time',
+  'work-team',
+  'work-profit',
+]);
+
+function prefsStore() {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    return localStorage;
+  } catch (_) {
+    return null;
+  }
+}
+
+function accentChoice(id) {
+  return PRIMARY_COLORS.find((color) => color.id === id) || PRIMARY_COLORS[0];
+}
+
+function sanitizePrefs(prefs) {
+  const reminder = Number(prefs.backupReminderDays);
+  return {
+    theme: prefs.theme === 'dark' ? 'dark' : 'light',
+    accent: accentChoice(prefs.accent).id,
+    dateFormat: ['iso', 'mdy', 'dmy'].includes(prefs.dateFormat) ? prefs.dateFormat : 'iso',
+    negativeStyle: prefs.negativeStyle === 'accounting' ? 'accounting' : 'minus',
+    confirmDelete: prefs.confirmDelete !== false,
+    backupReminderDays: [0, 1, 7, 14, 30].includes(reminder) ? reminder : 0,
+    startup: prefs.startup === 'last' ? 'last' : 'dashboard',
+    lastTab: String(prefs.lastTab || 'dashboard'),
+  };
+}
+
+let memoryPrefs = null;
+function loadAppPrefs() {
+  const store = prefsStore();
+  if (!store) return sanitizePrefs({ ...DEFAULT_APP_PREFS, ...(memoryPrefs || {}) });
+  try {
+    const saved = JSON.parse(store.getItem(APP_PREFS_KEY) || '{}');
+    if (!saved || typeof saved !== 'object') return { ...DEFAULT_APP_PREFS };
+    return sanitizePrefs({ ...DEFAULT_APP_PREFS, ...saved });
+  } catch (_) {
+    return { ...DEFAULT_APP_PREFS };
+  }
+}
+
+function hexToRgba(hex, alpha) {
+  const h = String(hex || '').replace('#', '');
+  if (!/^[0-9a-fA-F]{6}$/.test(h)) return `rgba(31, 107, 74, ${alpha})`;
+  const n = Number.parseInt(h, 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+function applyAppPrefs() {
+  if (typeof document === 'undefined' || !document.documentElement) return;
+  const prefs = loadAppPrefs();
+  const color = accentChoice(prefs.accent);
+  const root = document.documentElement;
+  root.dataset.theme = prefs.theme;
+  root.dataset.accent = color.id;
+  root.style.setProperty('--accent', color.accent);
+  root.style.setProperty('--accent-soft', prefs.theme === 'dark' ? hexToRgba(color.accent, 0.22) : color.soft);
+  root.style.setProperty('--accent-ring', hexToRgba(color.accent, prefs.theme === 'dark' ? 0.45 : 0.28));
+}
+
+function saveAppPrefs(patch) {
+  const next = sanitizePrefs({ ...loadAppPrefs(), ...patch });
+  const store = prefsStore();
+  if (store) store.setItem(APP_PREFS_KEY, JSON.stringify(next));
+  else memoryPrefs = next;
+  applyAppPrefs();
+  return next;
+}
+
+function formatAppDate(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})(.*)$/.exec(raw);
+  if (!match) return raw;
+  const [, y, m, d, rest] = match;
+  const format = loadAppPrefs().dateFormat;
+  let date = `${y}-${m}-${d}`;
+  if (format === 'mdy') date = `${m}/${d}/${y}`;
+  else if (format === 'dmy') date = `${d}/${m}/${y}`;
+  return `${date}${rest}`;
+}
+
+const money = {
+  format(amount) {
+    const n = Number(amount);
+    const value = Number.isFinite(n) ? n : 0;
+    const plain = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+    if (value < 0 && loadAppPrefs().negativeStyle === 'accounting') return `(${plain.format(Math.abs(value))})`;
+    return plain.format(value);
+  },
+};
+
+applyAppPrefs();
+window.versaFormatDate = formatAppDate;
+
 const $ = window.versaUi.$;
 const escapeHtml = window.versaUi.escapeHtml;
 const today = window.versaUi.today;
+
+function shownDate(value) {
+  return escapeHtml(formatAppDate(value));
+}
 
 const state = {
   tab: 'dashboard',
@@ -193,6 +331,10 @@ function notify(message) {
   return showAppModal(message, { confirm: false });
 }
 function askConfirm(message) {
+  const text = String(message || '');
+  if (loadAppPrefs().confirmDelete === false && /^(Delete|Remove) this /.test(text)) {
+    return Promise.resolve(true);
+  }
   return showAppModal(message, { confirm: true });
 }
 function askText(message, defaultValue = '') {
@@ -354,8 +496,9 @@ function wirePdfPreview() {
   });
 }
 
-function detailShell(title, actionsHtml, bodyHtml) {
-  return `<div class="detail-card"><div class="detail-header"><div><h2>${title}</h2></div><div class="detail-actions">${actionsHtml}</div></div>${bodyHtml}</div>`;
+function detailShell(title, actionsHtml, bodyHtml, cardClass = '') {
+  const extra = cardClass ? ` ${cardClass}` : '';
+  return `<div class="detail-card${extra}"><div class="detail-header"><div><h2>${title}</h2></div><div class="detail-actions">${actionsHtml}</div></div>${bodyHtml}</div>`;
 }
 
 function newLabel() {
@@ -492,18 +635,18 @@ function renderList() {
     rows = state.invoices.map(
       (i) => `<button type="button" class="list-item ${String(state.selectedId) === String(i.id) ? 'active' : ''}" data-id="${i.id}">
         <div class="title">${escapeHtml(i.invoice_number || `#${i.id}`)} · ${escapeHtml(i.customer_name)} · ${money.format(i.total || 0)}</div>
-        <div class="meta">${escapeHtml(i.issue_date)} · <span class="pill ${escapeHtml(i.status)}">${escapeHtml(i.status)}</span></div></button>`
+        <div class="meta">${shownDate(i.issue_date)} · <span class="pill ${escapeHtml(i.status)}">${escapeHtml(i.status)}</span></div></button>`
     );
   } else if (state.tab === 'expenses') {
     rows = state.expenses.map(
       (e) => `<button type="button" class="list-item ${String(state.selectedId) === String(e.id) ? 'active' : ''}" data-id="${e.id}">
         <div class="title">${money.format(e.amount)} · ${escapeHtml(e.account_name || e.category)}</div>
-        <div class="meta">${escapeHtml(e.date)} · ${escapeHtml(e.vendor_name || 'No vendor')}${e.customer_name ? ` · ${escapeHtml(e.customer_name)}` : ''}</div></button>`
+        <div class="meta">${shownDate(e.date)} · ${escapeHtml(e.vendor_name || 'No vendor')}${e.customer_name ? ` · ${escapeHtml(e.customer_name)}` : ''}</div></button>`
     );
   } else if (state.tab === 'ledger') {
     rows = state.journal.map(
       (j) => `<button type="button" class="list-item ${String(state.selectedId) === String(j.id) ? 'active' : ''}" data-id="${j.id}">
-        <div class="title">${escapeHtml(j.entry_date)} · ${money.format(j.total || 0)}</div>
+        <div class="title">${shownDate(j.entry_date)} · ${money.format(j.total || 0)}</div>
         <div class="meta">${escapeHtml(j.memo || j.source_type)}</div></button>`
     );
   } else if (state.tab === 'reports') {
@@ -519,7 +662,7 @@ function renderList() {
       ...state.compliance.map(
         (c) => `<button type="button" class="list-item ${String(state.selectedId) === String(c.id) ? 'active' : ''}" data-id="${c.id}">
           <div class="title">${escapeHtml(c.title)}</div>
-          <div class="meta">Due ${escapeHtml(c.due_date)} · <span class="pill ${escapeHtml(c.status)}">${escapeHtml(c.status)}</span></div></button>`
+          <div class="meta">Due ${shownDate(c.due_date)} · <span class="pill ${escapeHtml(c.status)}">${escapeHtml(c.status)}</span></div></button>`
       ),
     ];
   }
@@ -623,7 +766,7 @@ function invoiceKanbanHtml() {
             (invoice) => `<button type="button" class="invoice-card" data-invoice="${invoice.id}">
               <strong>${escapeHtml(invoice.invoice_number || `#${invoice.id}`)}</strong>
               <div class="meta">${escapeHtml(invoice.customer_name || 'No customer')}</div>
-              <div class="meta">${escapeHtml(invoice.issue_date || '')} · ${money.format(invoice.total || 0)}</div>
+              <div class="meta">${shownDate(invoice.issue_date || '')} · ${money.format(invoice.total || 0)}</div>
             </button>`
           )
           .join('') || '<p class="muted">No invoices</p>';
@@ -860,10 +1003,30 @@ async function openInvoiceFromBoard(id) {
   renderList();
 }
 
+async function backupReminderBanner() {
+  const days = Number(loadAppPrefs().backupReminderDays) || 0;
+  if (!days || !window.api?.settings?.backupState) return '';
+  try {
+    const backup = await window.api.settings.backupState();
+    const last = backup && backup.last_local_backup_at;
+    if (last) {
+      const then = new Date(`${String(last).replace(' ', 'T')}Z`);
+      if (!Number.isNaN(then.getTime()) && (Date.now() - then.getTime()) / 86400000 < days) return '';
+    }
+    const when = last
+      ? ` Last backup ${escapeHtml(formatBackupTime(last))}.`
+      : ' There is no local backup yet.';
+    return `<div class="alert-banner warn">Back up the books.${when} <button type="button" class="btn ghost" id="dash-backup">Open backup</button></div>`;
+  } catch (_) {
+    return '';
+  }
+}
+
 async function renderDashboard() {
   const d = state.dashboard || (await window.api.dashboard(state.year));
   state.dashboard = d;
   const company = state.company || (await loadCompanyProfile());
+  const reminder = await backupReminderBanner();
   const companyBanner = company.needs_setup
     ? `<div class="alert-banner warn">Company profile is incomplete. Open the Company tab to finish setup.</div>`
     : `<div class="alert-banner">${escapeHtml(company.display_name)} · ${escapeHtml([company.city, company.state].filter(Boolean).join(', ') || 'Address not set')}</div>`;
@@ -872,6 +1035,7 @@ async function renderDashboard() {
     `Income & revenue · ${d.year}`,
     `<label class="muted">Year <input id="graph-year" type="number" min="2020" max="2100" value="${state.year}" style="width:90px" /></label>`,
     `    ${companyBanner}
+    ${reminder}
     ${analyticsPanel(months, {
       revenue: d.profitAndLoss.totalIncome,
       expenses: d.profitAndLoss.totalExpenses + d.profitAndLoss.totalCogs,
@@ -900,13 +1064,14 @@ async function renderDashboard() {
     <div class="line-items">
       ${(d.upcomingCompliance || [])
         .map(
-          (c) => `<div class="record-card"><strong>${escapeHtml(c.title)}</strong><div class="meta">Due ${escapeHtml(c.due_date)} · ${escapeHtml(c.authority)}</div></div>`
+          (c) => `<div class="record-card"><strong>${escapeHtml(c.title)}</strong><div class="meta">Due ${shownDate(c.due_date)} · ${escapeHtml(c.authority)}</div></div>`
         )
         .join('') || '<p class="muted">No open items.</p>'}
     </div>
     <p class="muted" style="margin-top:16px">Double-entry foundation with Texas tax-accounting helpers. Bank feeds / OCR / full payroll are out of scope for this local build.</p>`
   );
   $('detail-root').querySelector('.detail-card')?.classList.add('dashboard-wide');
+  $('dash-backup')?.addEventListener('click', () => switchTab('settings'));
   $('detail-root').querySelectorAll('.invoice-card').forEach((card) => {
     card.addEventListener('click', () => openInvoiceFromBoard(card.dataset.invoice));
   });
@@ -1293,12 +1458,12 @@ function renderCustomerDetail(row) {
     list.innerHTML = items.length
       ? items
           .map((activity) => {
-            const when = escapeHtml(activity.created_at || activity.due_date || '');
+            const when = shownDate(activity.created_at || activity.due_date || '');
             const done = activity.status === 'done';
             return `<div class="record-card activity-card">
               <div>
                 <strong>${escapeHtml(activity.activity_type)}</strong> ${escapeHtml(activity.subject || '')}
-                <div class="meta">${when}${activity.due_date ? ` · due ${escapeHtml(activity.due_date)}` : ''}${done ? ' · done' : ''}${activity.overdue ? ' · overdue' : ''}</div>
+                <div class="meta">${when}${activity.due_date ? ` · due ${shownDate(activity.due_date)}` : ''}${done ? ' · done' : ''}${activity.overdue ? ' · overdue' : ''}</div>
                 ${activity.body ? `<div>${escapeHtml(activity.body)}</div>` : ''}
               </div>
               ${activity.activity_type === 'task' && !done ? `<button type="button" class="btn ghost" data-complete-activity="${activity.id}">Done</button>` : ''}
@@ -1925,7 +2090,7 @@ function renderJournalDetail(entry) {
     $('detail-root').innerHTML = detailShell(
       `Journal #${entry.id}`,
       '',
-      `<p class="muted">${escapeHtml(entry.entry_date)} · ${escapeHtml(entry.source_type)} · ${escapeHtml(entry.memo || '')}</p>
+      `<p class="muted">${shownDate(entry.entry_date)} · ${escapeHtml(entry.source_type)} · ${escapeHtml(entry.memo || '')}</p>
        <table class="report-table"><thead><tr><th>Account</th><th>Description</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead>
        <tbody>${entry.lines.map((l)=>`<tr><td>${escapeHtml(l.account_code)} ${escapeHtml(l.account_name)}</td><td>${escapeHtml(l.description)}</td><td class="num">${money.format(l.debit)}</td><td class="num">${money.format(l.credit)}</td></tr>`).join('')}</tbody></table>`
     );
@@ -2087,7 +2252,7 @@ function estimatedReminderHtml(tax) {
   const upcoming = (tax.calendar || []).filter((item) => String(item.item_key || '').startsWith('est_') && item.status !== 'done');
   if (!upcoming.length) return '<p class="muted">Estimated-tax reminders appear for disregarded and partnership LLCs.</p>';
   const next = upcoming[0];
-  return `<p class="muted">Next estimated-tax reminder: ${escapeHtml(next.title)} due ${escapeHtml(next.due_date)}. ${escapeHtml(next.notes || '')}</p>`;
+  return `<p class="muted">Next estimated-tax reminder: ${escapeHtml(next.title)} due ${shownDate(next.due_date)}. ${escapeHtml(next.notes || '')}</p>`;
 }
 
 async function renderComplianceOverview() {
@@ -2179,7 +2344,7 @@ function renderComplianceItem(item) {
      <button type="button" class="btn primary" id="c-done">Mark done</button>`,
     `<div class="field-grid">
       <div class="field"><span class="muted">Authority</span><strong>${escapeHtml(item.authority)}</strong></div>
-      <div class="field"><span class="muted">Due</span><strong>${escapeHtml(item.due_date)}</strong></div>
+      <div class="field"><span class="muted">Due</span><strong>${shownDate(item.due_date)}</strong></div>
       <div class="field"><span class="muted">Status</span><strong class="pill ${escapeHtml(item.status)}">${escapeHtml(item.status)}</strong></div>
       <div class="field full"><span class="muted">Notes</span><p>${escapeHtml(item.notes || '')}</p></div>
     </div>
@@ -2300,37 +2465,167 @@ async function renderSettings() {
         )
         .join('')
     : '<p class="muted">No external databases linked yet.</p>';
+  const prefs = loadAppPrefs();
+  const themeButton = (id, label) =>
+    `<button type="button" class="theme-choice ${prefs.theme === id ? 'active' : ''}" data-theme-choice="${id}" aria-pressed="${prefs.theme === id ? 'true' : 'false'}">${label}</button>`;
+  const swatches = PRIMARY_COLORS.map(
+    (color) =>
+      `<button type="button" class="color-swatch ${prefs.accent === color.id ? 'active' : ''}" data-accent-choice="${color.id}" style="--swatch:${color.accent}" aria-label="${escapeHtml(color.label)}" title="${escapeHtml(color.label)}" aria-pressed="${prefs.accent === color.id ? 'true' : 'false'}"></button>`
+  ).join('');
   $('detail-root').innerHTML = detailShell(
     'Settings',
-    `<button type="button" class="btn ghost" id="settings-link">Link database</button>
-     <button type="button" class="btn ghost" id="settings-new">New backup file</button>
-     <button type="button" class="btn ghost" id="settings-backup-all">Back up linked</button>
-     <button type="button" class="btn primary" id="settings-backup-now">Backup Now</button>`,
-    `<p class="muted">Local books stay in the SQLite file on this computer. Backup Now writes a timestamped copy after saving every pending change. Close other copies of Versa before you restore.</p>
-     <div class="record-card">
-       <div class="muted">Local books</div><strong class="settings-path">${escapeHtml(booksPath)}</strong>
-       <div class="meta">Last backup ${escapeHtml(backup.last_local_backup_at || 'never')}${backup.last_local_backup_path ? ` · ${escapeHtml(backup.last_local_backup_path)}` : ''}</div>
-       <div class="meta">${escapeHtml(backup.status_label || 'Local only')}</div>
-     </div>
-     <div class="detail-actions">
-       <button type="button" class="btn ghost" id="settings-restore">Restore from backup</button>
-     </div>
-     ${azureSettingsCard(backup)}
-     <details class="more-details">
-       <summary>Remote backup</summary>
-       <p class="muted">Optional. A failed remote copy never blocks Backup Now. The access token stays in the OS keychain, not in the books file.</p>
-       <div class="field-grid">
-         <label class="field checkbox-field"><input id="remote-on" type="checkbox" ${backup.remote_enabled ? 'checked' : ''}/> Enable remote backup</label>
-         <label class="field">Kind<select id="remote-kind"><option value="folder" ${backup.remote_kind === 'folder' ? 'selected' : ''}>Folder or network share</option><option value="https" ${backup.remote_kind === 'https' ? 'selected' : ''}>HTTPS address</option></select></label>
-         <label class="field full">Destination<input id="remote-target" value="${escapeHtml(backup.remote_target || '')}" placeholder="Folder path or https://..." /></label>
-         <label class="field full">Access token<input id="remote-token" type="password" placeholder="${backup.has_token ? 'Saved — leave blank to keep' : 'Optional bearer token'}" /></label>
+    '',
+    `<p class="muted">Preferences for this computer. Legal name, address, EIN, and logo stay on the Company tab.</p>
+     <section class="settings-group" aria-labelledby="settings-app-heading">
+       <h3 id="settings-app-heading" class="section-title">Application</h3>
+       <div class="settings-block">
+         <strong>Appearance</strong>
+         <div class="field">Color mode</div>
+         <div class="theme-toggle" role="group" aria-label="Color mode">
+           ${themeButton('light', 'Light mode')}
+           ${themeButton('dark', 'Dark mode')}
+         </div>
+         <div class="field">Primary color</div>
+         <div class="color-swatches" role="group" aria-label="Primary color">${swatches}</div>
        </div>
-       <button type="button" class="btn ghost" id="remote-save">Save remote backup</button>
-     </details>
-     ${pendingDatabaseLink ? linkDatabaseForm(pendingDatabaseLink) : ''}
-     <h3 class="section-title">Linked databases</h3>
-     <div class="line-items" id="settings-links">${rows}</div>`
+       <div class="settings-block">
+         <strong>Dates and amounts</strong>
+         <div class="field-grid">
+           <label class="field">Date format
+             <select id="pref-date">
+               <option value="iso" ${prefs.dateFormat === 'iso' ? 'selected' : ''}>Year-month-day</option>
+               <option value="mdy" ${prefs.dateFormat === 'mdy' ? 'selected' : ''}>Month/day/year</option>
+               <option value="dmy" ${prefs.dateFormat === 'dmy' ? 'selected' : ''}>Day/month/year</option>
+             </select>
+           </label>
+           <label class="field">Negative amounts
+             <select id="pref-negative">
+               <option value="minus" ${prefs.negativeStyle === 'minus' ? 'selected' : ''}>Minus sign (-$10.00)</option>
+               <option value="accounting" ${prefs.negativeStyle === 'accounting' ? 'selected' : ''}>Parentheses ($10.00)</option>
+             </select>
+           </label>
+         </div>
+         <p class="muted">Lists, the dashboard, and journal lines use this date format. Date fields you type in stay year-month-day.</p>
+       </div>
+       <div class="settings-block">
+         <strong>Safety and startup</strong>
+         <div class="field-grid">
+           <label class="field checkbox-field full"><input id="pref-confirm-delete" type="checkbox" ${prefs.confirmDelete ? 'checked' : ''}/> Ask before deleting a record</label>
+           <label class="field">Backup reminder
+             <select id="pref-backup-reminder">
+               <option value="0" ${prefs.backupReminderDays === 0 ? 'selected' : ''}>Off</option>
+               <option value="1" ${prefs.backupReminderDays === 1 ? 'selected' : ''}>Every day</option>
+               <option value="7" ${prefs.backupReminderDays === 7 ? 'selected' : ''}>Every 7 days</option>
+               <option value="14" ${prefs.backupReminderDays === 14 ? 'selected' : ''}>Every 14 days</option>
+               <option value="30" ${prefs.backupReminderDays === 30 ? 'selected' : ''}>Every 30 days</option>
+             </select>
+           </label>
+           <label class="field">Open Versa to
+             <select id="pref-startup">
+               <option value="dashboard" ${prefs.startup === 'dashboard' ? 'selected' : ''}>Dashboard</option>
+               <option value="last" ${prefs.startup === 'last' ? 'selected' : ''}>The last screen I used</option>
+             </select>
+           </label>
+         </div>
+         <p class="muted">Restore, backup, and removing a database link still ask. The reminder appears on the dashboard.</p>
+       </div>
+     </section>
+     <section class="settings-group" aria-labelledby="settings-db-heading">
+       <h3 id="settings-db-heading" class="section-title">Database</h3>
+       <div class="settings-block">
+         <strong>Local database</strong>
+         <p class="muted">The open books stay in the SQLite file on this computer. Backup Now writes a timestamped copy after saving every pending change. Close other copies of Versa before you restore.</p>
+         <div class="record-card">
+           <div class="muted">Local books</div><strong class="settings-path">${escapeHtml(booksPath)}</strong>
+           <div class="meta">Last backup ${escapeHtml(backup.last_local_backup_at || 'never')}${backup.last_local_backup_path ? ` · ${escapeHtml(backup.last_local_backup_path)}` : ''}</div>
+           <div class="meta">${escapeHtml(backup.status_label || 'Local only')}</div>
+         </div>
+         <div class="detail-actions">
+           <button type="button" class="btn primary" id="settings-backup-now">Backup Now</button>
+           <button type="button" class="btn ghost" id="settings-restore">Restore from backup</button>
+           <button type="button" class="btn ghost" id="settings-new">New backup file</button>
+         </div>
+       </div>
+       <div class="settings-block">
+         <strong>Remote database</strong>
+         <p class="muted">Link a database on another computer or Azure SQL. Editing stays in the local file. Test connection checks Azure SQL. Back up copies the local books onto the linked file.</p>
+         <div class="detail-actions">
+           <button type="button" class="btn ghost" id="settings-link">Link database</button>
+           <button type="button" class="btn ghost" id="settings-backup-all">Back up linked</button>
+         </div>
+         ${pendingDatabaseLink ? linkDatabaseForm(pendingDatabaseLink) : ''}
+         <div class="line-items" id="settings-links">${rows}</div>
+         <details class="more-details">
+           <summary>Remote backup copy</summary>
+           <p class="muted">Optional. A failed remote copy never blocks Backup Now. The access token stays in the OS keychain, not in the books file.</p>
+           <div class="field-grid">
+             <label class="field checkbox-field"><input id="remote-on" type="checkbox" ${backup.remote_enabled ? 'checked' : ''}/> Enable remote backup</label>
+             <label class="field">Kind<select id="remote-kind"><option value="folder" ${backup.remote_kind === 'folder' ? 'selected' : ''}>Folder or network share</option><option value="https" ${backup.remote_kind === 'https' ? 'selected' : ''}>HTTPS address</option></select></label>
+             <label class="field full">Destination<input id="remote-target" value="${escapeHtml(backup.remote_target || '')}" placeholder="Folder path or https://..." /></label>
+             <label class="field full">Access token<input id="remote-token" type="password" placeholder="${backup.has_token ? 'Saved — leave blank to keep' : 'Optional bearer token'}" /></label>
+           </div>
+           <button type="button" class="btn ghost" id="remote-save">Save remote backup</button>
+         </details>
+       </div>
+       <div class="settings-block">
+         <strong>Azure</strong>
+         ${azureSettingsCard(backup)}
+       </div>
+     </section>
+     <section class="settings-group" aria-labelledby="settings-export-heading">
+       <h3 id="settings-export-heading" class="section-title">Data export</h3>
+       <div class="settings-block">
+         <strong>Excel</strong>
+         <p class="muted">One workbook of the open books: company, accounts, customers, invoices, expenses, journal, profit and loss, trial balance, balance sheet, compliance, 1099 watch, products, deals, quotes, time, team, and the audit log.</p>
+         <button type="button" class="btn ghost" id="settings-export-excel">Export Excel</button>
+       </div>
+       <div class="settings-block">
+         <strong>SQLite</strong>
+         <p class="muted">A timestamped copy of the open books file, saved beside the local database. Remote backup and Azure Blob upload still run when they are turned on. This is the same copy as Backup Now.</p>
+         <button type="button" class="btn ghost" id="settings-export-sqlite">Export SQLite</button>
+       </div>
+       <div class="settings-block">
+         <strong>PDFs</strong>
+         <p class="muted">Invoice PDF is on each invoice. A contract summary PDF is saved from that contract. Those files are separate from the Excel workbook.</p>
+       </div>
+     </section>`,
+    'wide settings-page'
   );
+
+  function wireAppPreferenceControls() {
+    document.querySelectorAll('[data-theme-choice]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        saveAppPrefs({ theme: button.dataset.themeChoice });
+        await renderSettings();
+      });
+    });
+    document.querySelectorAll('[data-accent-choice]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        saveAppPrefs({ accent: button.dataset.accentChoice });
+        await renderSettings();
+      });
+    });
+    $('pref-date').addEventListener('change', async () => {
+      saveAppPrefs({ dateFormat: $('pref-date').value });
+      renderList();
+      await renderSettings();
+    });
+    $('pref-negative').addEventListener('change', async () => {
+      saveAppPrefs({ negativeStyle: $('pref-negative').value });
+      renderList();
+      await renderSettings();
+    });
+    $('pref-confirm-delete').addEventListener('change', () => {
+      saveAppPrefs({ confirmDelete: $('pref-confirm-delete').checked });
+    });
+    $('pref-backup-reminder').addEventListener('change', () => {
+      saveAppPrefs({ backupReminderDays: Number($('pref-backup-reminder').value) });
+    });
+    $('pref-startup').addEventListener('change', () => {
+      saveAppPrefs({ startup: $('pref-startup').value });
+    });
+  }
+  wireAppPreferenceControls();
 
   async function linkChosen(chosen) {
     if (!chosen || chosen.canceled || !chosen.path) return;
@@ -2407,7 +2702,7 @@ async function renderSettings() {
       }
     });
   }
-  $('settings-backup-now').addEventListener('click', async () => {
+  async function runBackupNow() {
     try {
       const result = await window.api.settings.backupNow();
       if (result.canceled) return;
@@ -2422,7 +2717,10 @@ async function renderSettings() {
     } catch (error) {
       await notify(error.message);
     }
-  });
+  }
+  $('settings-backup-now').addEventListener('click', runBackupNow);
+  $('settings-export-sqlite').addEventListener('click', runBackupNow);
+  $('settings-export-excel').addEventListener('click', () => exportExcelWorkbook());
   $('settings-restore').addEventListener('click', async () => {
     const ok = await askConfirm(
       'Restore replaces the open books with the file you choose. Versa saves a safety copy beside the current file first. Close every other copy of Versa before continuing.'
@@ -2765,6 +3063,7 @@ async function switchSection(section) {
 async function switchTab(tab) {
   if (tab === 'kanban') tab = 'pipeline';
   if (!(await confirmLeaveNewCustomer())) return;
+  saveAppPrefs({ lastTab: tab });
   state.tab = tab;
   state.creating = false;
   state.selectedId = null;
@@ -2794,14 +3093,6 @@ async function switchTab(tab) {
   renderList();
 }
 
-function setGearOpen(open) {
-  const panel = $('gear-panel');
-  const toggle = $('gear-toggle');
-  if (!panel || !toggle) return;
-  panel.classList.toggle('hidden', !open);
-  toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-}
-
 function setMaximizeLabel(maximized) {
   const button = $('win-maximize');
   if (button) button.textContent = maximized ? 'Restore' : 'Maximize';
@@ -2810,30 +3101,15 @@ function setMaximizeLabel(maximized) {
 function wireWindowControls() {
   const controls = window.api && window.api.windowControls;
   const toggle = $('gear-toggle');
-  if (!controls || !toggle) return;
-  toggle.addEventListener('click', () => {
-    setGearOpen($('gear-panel').classList.contains('hidden'));
-  });
-  document.addEventListener('click', (event) => {
-    const dock = $('gear-dock');
-    if (!dock || dock.contains(event.target)) return;
-    setGearOpen(false);
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') setGearOpen(false);
-  });
-  $('win-minimize').addEventListener('click', () => {
-    setGearOpen(false);
-    controls.minimize();
-  });
-  $('win-maximize').addEventListener('click', async () => {
-    setGearOpen(false);
+  if (toggle) {
+    toggle.addEventListener('click', () => switchTab('settings'));
+  }
+  if (!controls) return;
+  $('win-minimize')?.addEventListener('click', () => controls.minimize());
+  $('win-maximize')?.addEventListener('click', async () => {
     setMaximizeLabel(await controls.toggleMaximize());
   });
-  $('win-close').addEventListener('click', () => {
-    setGearOpen(false);
-    controls.close();
-  });
+  $('win-close')?.addEventListener('click', () => controls.close());
   if (controls.onMaximized) controls.onMaximized(setMaximizeLabel);
   controls.isMaximized().then(setMaximizeLabel).catch(() => {});
   const topbar = document.querySelector('.topbar');
@@ -2934,6 +3210,12 @@ async function boot() {
   const company = await loadCompanyProfile();
   if (company.needs_setup) {
     showCompanySetup(company);
+    return;
+  }
+  applyAppPrefs();
+  const prefs = loadAppPrefs();
+  if (prefs.startup === 'last' && START_TABS.has(prefs.lastTab) && prefs.lastTab !== 'dashboard') {
+    await switchTab(prefs.lastTab);
     return;
   }
   await switchSection('dashboard');
