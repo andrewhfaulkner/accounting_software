@@ -2794,11 +2794,14 @@ async function switchTab(tab) {
   renderList();
 }
 
+const MAXIMIZE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.75" y="1.75" width="8.5" height="8.5" fill="none" stroke="currentColor" stroke-width="1.25" rx="0.6"/></svg>';
+const RESTORE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.6 1.8h6.6V8.2M1.8 3.6h6.6V10H1.8z" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/></svg>';
+
 function setMaximizeLabel(maximized) {
   const button = $('win-maximize');
   if (!button) return;
   button.setAttribute('aria-label', maximized ? 'Restore' : 'Maximize');
-  button.textContent = maximized ? '❐' : '□';
+  button.innerHTML = maximized ? RESTORE_ICON : MAXIMIZE_ICON;
 }
 
 function wireWindowControls() {
@@ -2831,7 +2834,8 @@ function wireEvents() {
       return switchTab(id);
     });
   });
-  $('btn-export').addEventListener('click', exportExcelWorkbook);
+  const exportBtn = $('btn-export');
+  if (exportBtn) exportBtn.addEventListener('click', exportExcelWorkbook);
   $('btn-new').addEventListener('click', async () => {
     if (!canCreate()) return;
     if (!(await confirmLeaveNewCustomer())) return;

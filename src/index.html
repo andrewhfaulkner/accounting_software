@@ -22,13 +22,18 @@
           <button type="button" class="tab" data-tab="company">Company</button>
         </nav>
         <div class="top-actions">
-          <button type="button" id="btn-export" class="btn ghost">Export Excel</button>
           <button type="button" id="btn-new" class="btn primary hidden">New</button>
-          <div class="window-controls" aria-label="Window">
-            <button type="button" id="win-minimize" aria-label="Minimize">&#8211;</button>
-            <button type="button" id="win-maximize" aria-label="Maximize">&#9633;</button>
-            <button type="button" id="win-close" aria-label="Close">&#10005;</button>
-          </div>
+        </div>
+        <div class="window-controls" aria-label="Window">
+          <button type="button" id="win-minimize" aria-label="Minimize">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6h9" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+          </button>
+          <button type="button" id="win-maximize" aria-label="Maximize">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.75" y="1.75" width="8.5" height="8.5" fill="none" stroke="currentColor" stroke-width="1.25" rx="0.6"/></svg>
+          </button>
+          <button type="button" id="win-close" aria-label="Close">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+          </button>
         </div>
       </header>
       <nav id="subnav" class="subnav hidden" aria-label="Section"></nav>
