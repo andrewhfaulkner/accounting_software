@@ -188,7 +188,9 @@ function buildAppMenu() {
         submenu: [
           {
             label: 'Check for updates',
-            click: () => checkForAppUpdates(true),
+            click: () => {
+              checkForAppUpdates(true).then((result) => sendUpdateStatus(result)).catch(() => {});
+            },
           },
         ],
       },
@@ -265,25 +267,21 @@ app.whenReady().then(async () => {
   checkForAppUpdates(false);
 });
 
+function sendUpdateStatus(result) {
+  if (!result || !result.message) return;
+  const send = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send('updates:status', result);
+  };
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send);
+  else send();
+}
+
 function checkForAppUpdates(manual) {
-  let autoUpdater;
-  try {
-    autoUpdater = require('electron-updater').autoUpdater;
-  } catch (_) {
-    if (!manual) return;
-    return dialog.showMessageBox({
-      type: 'info',
-      title: 'Versa updates',
-      message: 'This copy of Versa does not include update support.',
-      buttons: ['OK'],
-    }).then(() => restoreRendererFocus()).catch(() => {});
-  }
-  return updates.startAutoUpdate({
-    app,
-    autoUpdater,
-    dialog,
-    manual,
-    onDialogClosed: () => restoreRendererFocus(),
+  return updates.checkForPortableUpdate({ app, manual, env: process.env }).then((result) => {
+    if (!manual && result && result.update) sendUpdateStatus(result);
+    return result;
   });
 }
 app.on('before-quit', () => {
@@ -305,6 +303,7 @@ function handle(channel, fn) {
 
 handle('app:version', () => app.getVersion());
 handle('updates:check', () => checkForAppUpdates(true));
+handle('updates:apply', () => updates.applyPortableUpdate(app, process.env));
 handle('window:minimize', () => withWindow((win) => win.minimize()));
 handle('window:toggle-maximize', () => withWindow((win) => {
   if (win.isMaximized()) win.unmaximize();

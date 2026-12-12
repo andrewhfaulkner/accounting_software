@@ -149,6 +149,11 @@ contextBridge.exposeInMainWorld('api', {
   updates: {
     version: () => ipcRenderer.invoke('app:version'),
     check: () => ipcRenderer.invoke('updates:check'),
+    apply: () => ipcRenderer.invoke('updates:apply'),
+    onStatus: (handler) => {
+      ipcRenderer.removeAllListeners('updates:status');
+      ipcRenderer.on('updates:status', (_event, result) => handler(result || {}));
+    },
   },
   settings: {
     list: () => ipcRenderer.invoke('settings:links'),

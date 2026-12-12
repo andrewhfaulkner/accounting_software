@@ -331,6 +331,19 @@ function showAppModal(message, { confirm = false, prompt = false, okLabel, cance
 function notify(message) {
   return showAppModal(message, { confirm: false });
 }
+async function showUpdateResult(result) {
+  if (!result || !result.message) return;
+  if (result.update && result.ready) {
+    const restart = await showAppModal(result.message, {
+      confirm: true,
+      okLabel: 'Restart now',
+      cancelLabel: 'Later',
+    });
+    if (restart && window.api.updates && window.api.updates.apply) await window.api.updates.apply();
+    return;
+  }
+  await notify(result.message);
+}
 function askConfirm(message) {
   const text = String(message || '');
   if (loadAppPrefs().confirmDelete === false && /^(Delete|Remove) this /.test(text)) {
@@ -2601,7 +2614,7 @@ async function renderSettings() {
   const updatesBody = `<section class="settings-group" aria-labelledby="settings-updates-heading">
        <h3 id="settings-updates-heading" class="section-title">GitHub releases</h3>
        <div class="settings-block">
-         <p class="muted">Installed Versa checks GitHub Releases and downloads a newer setup. Check for updates runs that check.</p>
+         <p class="muted">This portable checks GitHub Releases and replaces itself when a newer portable is published. Check for updates runs that check.</p>
          <div class="record-card">
            <div class="muted">Current version</div>
            <strong>${escapeHtml(appVersion || 'Unknown')}</strong>
@@ -2729,7 +2742,7 @@ async function renderSettings() {
     checkUpdates.addEventListener('click', async () => {
       checkUpdates.disabled = true;
       try {
-        await window.api.updates.check();
+        await showUpdateResult(await window.api.updates.check());
       } catch (error) {
         await notify(error.message);
       } finally {
@@ -3271,6 +3284,9 @@ async function focusTab(tab, id, { creating = false, workCustomerId = null } = {
 
 async function boot() {
   wireAppModal();
+  if (window.api.updates && window.api.updates.onStatus) {
+    window.api.updates.onStatus((result) => showUpdateResult(result));
+  }
   wirePdfPreview();
   wireEvents();
   if (window.api.onNavigate) {
