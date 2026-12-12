@@ -220,6 +220,7 @@ async function createWindow() {
     title: 'Versa',
     icon: windowIconPath(),
     backgroundColor: '#f3f1ec',
+    autoHideMenuBar: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -227,8 +228,13 @@ async function createWindow() {
       spellcheck: true,
     },
   });
+  // Keep Edit shortcuts on the application menu, but do not show File, Edit,
+  // View, Window, Help, or Settings across the top of the window.
+  mainWindow.setMenu(null);
+  mainWindow.setMenuBarVisibility(false);
   mainWindow.once('ready-to-show', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.setMenu(null);
     mainWindow.maximize();
     mainWindow.show();
   });
