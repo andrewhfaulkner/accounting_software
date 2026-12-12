@@ -541,7 +541,6 @@ function companySectionLinksHtml() {
     ['company', 'Profile'],
     ['accounts', 'Accounts'],
     ['products', 'Products'],
-    ['settings', 'Settings'],
   ]
     .map(
       ([id, label]) =>
@@ -3018,7 +3017,6 @@ const SECTION_SUBS = {
     ['company', 'Profile'],
     ['accounts', 'Accounts'],
     ['products', 'Products'],
-    ['settings', 'Settings'],
   ],
   tax: [
     ['reports', 'Reports'],
@@ -3038,7 +3036,8 @@ function activeSection() {
   if (state.tab === 'dashboard') return 'dashboard';
   if (state.tab === 'kanban' || state.tab === 'customers' || state.tab === 'pipeline' || state.tab === 'quotes') return 'sales';
   if (state.tab === 'invoices' || state.tab === 'expenses' || state.tab === 'vendors' || state.tab === 'ledger') return 'books';
-  if (state.tab === 'company' || state.tab === 'accounts' || state.tab === 'products' || state.tab === 'settings') return 'company';
+  if (state.tab === 'company' || state.tab === 'accounts' || state.tab === 'products') return 'company';
+  if (state.tab === 'settings') return 'settings';
   if (state.tab === 'reports' || state.tab === 'salestax' || state.tab === 'compliance') return 'tax';
   if (state.tab === 'work' || state.tab === 'work-time' || state.tab === 'work-team' || state.tab === 'work-profit') return 'work';
   return state.tab;
@@ -3047,7 +3046,7 @@ function activeSection() {
 function syncListPane() {
   const workspace = document.querySelector('.workspace');
   if (!workspace) return;
-  workspace.classList.toggle('list-hidden', state.tab === 'dashboard');
+  workspace.classList.toggle('list-hidden', state.tab === 'dashboard' || state.tab === 'settings');
 }
 
 function renderSubnav() {
