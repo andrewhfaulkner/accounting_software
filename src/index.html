@@ -24,6 +24,11 @@
         <div class="top-actions">
           <button type="button" id="btn-export" class="btn ghost">Export Excel</button>
           <button type="button" id="btn-new" class="btn primary hidden">New</button>
+          <div class="window-controls" aria-label="Window">
+            <button type="button" id="win-minimize" aria-label="Minimize">&#8211;</button>
+            <button type="button" id="win-maximize" aria-label="Maximize">&#9633;</button>
+            <button type="button" id="win-close" aria-label="Close">&#10005;</button>
+          </div>
         </div>
       </header>
       <nav id="subnav" class="subnav hidden" aria-label="Section"></nav>
@@ -43,12 +48,7 @@
     </div>
 
     <div class="gear-dock" id="gear-dock">
-      <div id="gear-panel" class="gear-panel hidden" role="menu" aria-label="Window">
-        <button type="button" id="win-minimize" role="menuitem">Minimize</button>
-        <button type="button" id="win-maximize" role="menuitem">Maximize</button>
-        <button type="button" id="win-close" role="menuitem">Close</button>
-      </div>
-      <button type="button" id="gear-toggle" class="gear-toggle" aria-label="Window" aria-haspopup="menu" aria-expanded="false" aria-controls="gear-panel">
+      <button type="button" id="gear-toggle" class="gear-toggle" aria-label="Settings">
         <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
           <path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.1 7.1 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.48-.41h-3.84a.5.5 0 0 0-.48.41l-.36 2.54a7.1 7.1 0 0 0-1.62.94l-2.39-.96a.5.5 0 0 0-.61.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.31.61.22l2.39-.96c.5.4 1.04.71 1.62.94l.36 2.54c.05.24.25.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.58-.23 1.12-.54 1.62-.94l2.39.96c.22.09.48 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/>
         </svg>

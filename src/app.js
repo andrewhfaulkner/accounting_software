@@ -2794,46 +2794,23 @@ async function switchTab(tab) {
   renderList();
 }
 
-function setGearOpen(open) {
-  const panel = $('gear-panel');
-  const toggle = $('gear-toggle');
-  if (!panel || !toggle) return;
-  panel.classList.toggle('hidden', !open);
-  toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-}
-
 function setMaximizeLabel(maximized) {
   const button = $('win-maximize');
-  if (button) button.textContent = maximized ? 'Restore' : 'Maximize';
+  if (!button) return;
+  button.setAttribute('aria-label', maximized ? 'Restore' : 'Maximize');
+  button.textContent = maximized ? '❐' : '□';
 }
 
 function wireWindowControls() {
+  const gear = $('gear-toggle');
+  if (gear) gear.addEventListener('click', () => switchTab('settings'));
   const controls = window.api && window.api.windowControls;
-  const toggle = $('gear-toggle');
-  if (!controls || !toggle) return;
-  toggle.addEventListener('click', () => {
-    setGearOpen($('gear-panel').classList.contains('hidden'));
-  });
-  document.addEventListener('click', (event) => {
-    const dock = $('gear-dock');
-    if (!dock || dock.contains(event.target)) return;
-    setGearOpen(false);
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') setGearOpen(false);
-  });
-  $('win-minimize').addEventListener('click', () => {
-    setGearOpen(false);
-    controls.minimize();
-  });
+  if (!controls) return;
+  $('win-minimize').addEventListener('click', () => controls.minimize());
   $('win-maximize').addEventListener('click', async () => {
-    setGearOpen(false);
     setMaximizeLabel(await controls.toggleMaximize());
   });
-  $('win-close').addEventListener('click', () => {
-    setGearOpen(false);
-    controls.close();
-  });
+  $('win-close').addEventListener('click', () => controls.close());
   if (controls.onMaximized) controls.onMaximized(setMaximizeLabel);
   controls.isMaximized().then(setMaximizeLabel).catch(() => {});
   const topbar = document.querySelector('.topbar');
