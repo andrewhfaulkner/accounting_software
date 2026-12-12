@@ -536,14 +536,38 @@ async function exportExcelWorkbook() {
   }
 }
 
+function companySectionLinksHtml() {
+  return [
+    ['company', 'Profile'],
+    ['accounts', 'Accounts'],
+    ['products', 'Products'],
+    ['settings', 'Settings'],
+  ]
+    .map(
+      ([id, label]) =>
+        `<button type="button" class="list-item section-link ${state.tab === id ? 'active' : ''}" data-section-tab="${id}"><div class="title">${label}</div></button>`
+    )
+    .join('');
+}
+
+function mountCompanySectionLinks(root) {
+  if (!root || activeSection() !== 'company' || root.querySelector('[data-section-tab]')) return;
+  const block = document.createElement('div');
+  block.className = 'section-links';
+  block.innerHTML = companySectionLinksHtml();
+  root.prepend(block);
+  if (block.nextElementSibling) block.classList.add('has-records');
+  block.querySelectorAll('[data-section-tab]').forEach((button) => {
+    button.addEventListener('click', () => switchTab(button.dataset.sectionTab));
+  });
+}
+
 function renderToolbar() {
   const root = $('list-toolbar');
-  if (state.tab === 'company') {
-    root.innerHTML = `<button type="button" class="btn ghost" id="btn-refresh-panel">Refresh</button>`;
-    $('btn-refresh-panel').addEventListener('click', async () => {
-      await loadCompanyProfile();
-      await showSelectedDetail();
-    });
+  root.classList.remove('hidden');
+  if (state.tab === 'company' || state.tab === 'settings') {
+    root.innerHTML = '';
+    root.classList.add('hidden');
     return;
   }
   if (state.tab === 'work-profit') {
@@ -596,17 +620,16 @@ function renderToolbar() {
 }
 
 function renderList() {
-  if (uiHooks.renderList && uiHooks.renderList()) return;
+  if (uiHooks.renderList && uiHooks.renderList()) {
+    mountCompanySectionLinks($('list-root'));
+    return;
+  }
   const root = $('list-root');
   let rows = [];
 
   if (state.tab === 'dashboard') {
     rows = [
       `<button type="button" class="list-item active" data-id="overview"><div class="title">Overview</div><div class="meta">P&amp;L, AR, alerts</div></button>`,
-    ];
-  } else if (state.tab === 'company') {
-    rows = [
-      `<button type="button" class="list-item active" data-id="profile"><div class="title">Company profile</div><div class="meta">Name, address, tax IDs</div></button>`,
     ];
   } else if (state.tab === 'accounts') {
     rows = state.accounts.map(
@@ -667,8 +690,9 @@ function renderList() {
     ];
   }
 
-  root.innerHTML = rows.length ? rows.join('') : `<div class="list-empty">Nothing here yet.</div>`;
-  root.querySelectorAll('.list-item').forEach((btn) => {
+  const companyNavOnly = state.tab === 'company' || state.tab === 'settings';
+  root.innerHTML = rows.length ? rows.join('') : companyNavOnly ? '' : `<div class="list-empty">Nothing here yet.</div>`;
+  root.querySelectorAll('.list-item:not([data-section-tab])').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (!(await confirmLeaveNewCustomer())) return;
       state.creating = false;
@@ -678,6 +702,7 @@ function renderList() {
       renderList();
     });
   });
+  mountCompanySectionLinks(root);
 }
 
 async function renderCompanyProfile() {
@@ -3022,14 +3047,14 @@ function activeSection() {
 function syncListPane() {
   const workspace = document.querySelector('.workspace');
   if (!workspace) return;
-  workspace.classList.toggle('list-hidden', state.tab === 'dashboard' || state.tab === 'company' || state.tab === 'settings');
+  workspace.classList.toggle('list-hidden', state.tab === 'dashboard');
 }
 
 function renderSubnav() {
   const nav = $('subnav');
   const items = SECTION_SUBS[activeSection()];
   if (!nav) return;
-  if (!items) {
+  if (!items || activeSection() === 'company') {
     nav.classList.add('hidden');
     nav.innerHTML = '';
     nav.dataset.section = '';

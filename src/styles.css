@@ -177,6 +177,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .list-item:hover { background: #f1efe8; }
 .list-item.active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.section-links.has-records { border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.section-link .title { font-weight: 650; }
 .list-item .title { font-weight: 650; margin-bottom: 3px; }
 .list-item .meta, .meta { color: var(--muted); font-size: 0.86rem; }
 .list-empty, .detail-empty { padding: 28px 20px; color: var(--muted); text-align: center; }
