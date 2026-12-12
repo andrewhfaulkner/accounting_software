@@ -2794,17 +2794,45 @@ async function switchTab(tab) {
   renderList();
 }
 
+function setGearOpen(open) {
+  const panel = $('gear-panel');
+  const toggle = $('gear-toggle');
+  if (!panel || !toggle) return;
+  panel.classList.toggle('hidden', !open);
+  toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
 function wireEvents() {
+  const toggle = $('gear-toggle');
+  if (toggle) {
+    toggle.addEventListener('click', () => {
+      const panel = $('gear-panel');
+      setGearOpen(panel.classList.contains('hidden'));
+    });
+  }
+  document.addEventListener('click', (event) => {
+    const dock = $('gear-dock');
+    if (!dock || dock.contains(event.target)) return;
+    setGearOpen(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') setGearOpen(false);
+  });
   document.querySelectorAll('.tab').forEach((btn) => {
     btn.addEventListener('click', () => {
+      setGearOpen(false);
       const id = btn.dataset.tab;
       if (['dashboard', 'sales', 'work', 'books', 'tax', 'company'].includes(id)) return switchSection(id);
       return switchTab(id);
     });
   });
-  $('btn-export').addEventListener('click', exportExcelWorkbook);
+  $('btn-export').addEventListener('click', () => {
+    setGearOpen(false);
+    exportExcelWorkbook();
+  });
   $('btn-new').addEventListener('click', async () => {
     if (!canCreate()) return;
+    setGearOpen(false);
     if (!(await confirmLeaveNewCustomer())) return;
     state.creating = true;
     state.selectedId = null;
