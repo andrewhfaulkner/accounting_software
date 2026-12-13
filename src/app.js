@@ -569,6 +569,7 @@ const SETTINGS_PANES = [
   ['updates', 'Automatic Updates'],
   ['dates', 'Dates'],
   ['safety', 'Safety'],
+  ['version', 'Version'],
 ];
 
 function settingsPaneId() {
@@ -2541,7 +2542,7 @@ async function renderSettings() {
   state.settingsPane = pane;
   const paneLabel = SETTINGS_PANES.find(([id]) => id === pane)[1];
   let appVersion = '';
-  if (pane === 'updates' && window.api.updates) {
+  if ((pane === 'updates' || pane === 'version') && window.api.updates) {
     try {
       appVersion = await window.api.updates.version();
     } catch (_) {
@@ -2624,6 +2625,15 @@ async function renderSettings() {
          </div>
        </div>
      </section>`;
+  const versionBody = `<section class="settings-group" aria-labelledby="settings-version-heading">
+       <h3 id="settings-version-heading" class="section-title">This copy</h3>
+       <div class="settings-block">
+         <div class="record-card">
+           <div class="muted">Running version</div>
+           <strong id="settings-running-version">${escapeHtml(appVersion || 'Unknown')}</strong>
+         </div>
+       </div>
+     </section>`;
   const databaseBody = `<section class="settings-group" aria-labelledby="settings-db-heading">
        <h3 id="settings-db-heading" class="section-title">Database</h3>
        <div class="settings-block">
@@ -2689,6 +2699,7 @@ async function renderSettings() {
     updates: updatesBody,
     dates: datesBody,
     safety: safetyBody,
+    version: versionBody,
   }[pane];
   $('detail-root').innerHTML = detailShell(
     paneLabel,
