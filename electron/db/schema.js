@@ -434,6 +434,7 @@ async function initDatabase(userDataPath) {
     locateFile: (file) => path.join(__dirname, '..', '..', 'node_modules', 'sql.js', 'dist', file),
   });
   const filePath = path.join(userDataPath, 'ledger-local.sqlite');
+  require('./settings').assertLocalBooksFile(filePath);
   fs.mkdirSync(userDataPath, { recursive: true });
   const database = fs.existsSync(filePath) ? new SQL.Database(fs.readFileSync(filePath)) : new SQL.Database();
   core.setDatabase(database, filePath);

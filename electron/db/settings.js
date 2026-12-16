@@ -13,6 +13,17 @@ function sameFilePath(left, right) {
   return path.resolve(String(left || '')).toLowerCase() === path.resolve(String(right || '')).toLowerCase();
 }
 
+function isNetworkSharePath(filePath) {
+  const text = String(filePath || '');
+  return text.startsWith('\\\\') || text.startsWith('//') || /^smb:/i.test(text) || /^file:\/\//i.test(text);
+}
+
+function assertLocalBooksFile(filePath) {
+  if (isNetworkSharePath(filePath)) {
+    throw new Error('Versa keeps the books in a local SQLite file. Do not open that file over a network share.');
+  }
+}
+
 const LINKED_DATABASE_COLUMNS = 'id, name, path, db_url, port, connector, created_at, last_backup_at, azure_driver, azure_database, azure_connected_at, azure_last_error';
 
 function linkedDatabaseRow(id) {
@@ -163,6 +174,11 @@ function ensureBackupState() {
   ensureColumn('backup_state', 'azure_backup_enabled', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('backup_state', 'azure_last_success_at', 'TEXT');
   ensureColumn('backup_state', 'azure_last_error', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('backup_state', 'personal_url', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('backup_state', 'personal_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('backup_state', 'personal_last_success_at', 'TEXT');
+  ensureColumn('backup_state', 'personal_last_error', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn('backup_state', 'last_backup_target', "TEXT NOT NULL DEFAULT ''");
   core.database().run(`INSERT OR IGNORE INTO backup_state (id) VALUES (1)`);
 }
 
@@ -173,7 +189,8 @@ function backupState() {
     queryAll(
       `SELECT last_local_backup_at, last_local_backup_path, remote_enabled, remote_kind, remote_target,
               remote_last_success_at, remote_last_error, azure_tenant, azure_client_id,
-              azure_storage_account, azure_container, azure_backup_enabled, azure_last_success_at, azure_last_error
+              azure_storage_account, azure_container, azure_backup_enabled, azure_last_success_at, azure_last_error,
+              personal_url, personal_enabled, personal_last_success_at, personal_last_error, last_backup_target
        FROM backup_state WHERE id = 1`
     )[0] || null
   );
@@ -202,6 +219,8 @@ function backupCompanyFile(destDir) {
 async function restoreCompanyFile(filePath) {
   assertDb();
   flushPersist();
+  assertLocalBooksFile(filePath);
+  assertLocalBooksFile(core.databasePath());
   const chosen = path.resolve(String(filePath || ''));
   if (!fs.existsSync(chosen) || !fs.statSync(chosen).isFile()) throw new Error('Backup file not found');
   const bytes = fs.readFileSync(chosen);
@@ -283,6 +302,57 @@ function recordAzureBackup({ ok, error = '' } = {}) {
   return backupState();
 }
 
+function setPersonalBackup({ url = '', enabled = false } = {}) {
+  assertDb();
+  ensureBackupState();
+  const personal = require('../personal-backup');
+  const address = personal.normalizePersonalUrl(url);
+  const on = !!enabled && !!address;
+  if (enabled && !address) throw new Error('Enter a personal backup HTTPS address.');
+  core.database().run(
+    `UPDATE backup_state SET personal_url = ?, personal_enabled = ?, personal_last_error = '' WHERE id = 1`,
+    [address, on ? 1 : 0]
+  );
+  audit('backup', 1, on ? 'personal_on' : 'personal_off', address);
+  flushPersist();
+  return backupState();
+}
+
+function recordPersonalBackup({ ok, error = '' } = {}) {
+  assertDb();
+  ensureBackupState();
+  if (ok) {
+    core.database().run(
+      `UPDATE backup_state SET personal_last_success_at = datetime('now'), personal_last_error = '' WHERE id = 1`
+    );
+  } else {
+    core.database().run(
+      `UPDATE backup_state SET personal_last_error = ? WHERE id = 1`,
+      [String(error || 'Personal backup failed').slice(0, 400)]
+    );
+  }
+  flushPersist();
+  return backupState();
+}
+
+function recordBackupTarget(target) {
+  assertDb();
+  ensureBackupState();
+  const label = String(target || 'local').slice(0, 40);
+  core.database().run(`UPDATE backup_state SET last_backup_target = ? WHERE id = 1`, [label]);
+  flushPersist();
+  return backupState();
+}
+
+function backupTargetLabel(state) {
+  const target = String((state && state.last_backup_target) || '');
+  if (target === 'both') return 'Azure and personal';
+  if (target === 'azure') return 'Azure';
+  if (target === 'personal') return 'personal';
+  if (state && state.last_local_backup_at) return 'local';
+  return '';
+}
+
 function recordRemoteResult({ ok, error = '' } = {}) {
   assertDb();
   ensureBackupState();
@@ -300,6 +370,8 @@ function recordRemoteResult({ ok, error = '' } = {}) {
 module.exports = {
   getDatabasePath,
   sameFilePath,
+  isNetworkSharePath,
+  assertLocalBooksFile,
   linkedDatabaseRow,
   listLinkedDatabases,
   externalConnection,
@@ -315,5 +387,9 @@ module.exports = {
   setRemoteMeta,
   setAzureSettings,
   recordAzureBackup,
+  setPersonalBackup,
+  recordPersonalBackup,
+  recordBackupTarget,
+  backupTargetLabel,
   recordRemoteResult,
 };

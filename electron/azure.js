@@ -475,14 +475,41 @@ async function accessToken({ dir, safeStorage, scope, tenant, clientId, fetchImp
   return payload.access_token;
 }
 
-function blobError(status, payload) {
+function blobError(status, payload, action) {
   const body = typeof payload === 'string' ? payload : '';
   const message = /<Message>([^<]+)<\/Message>/i.exec(body);
   if (status === 401 || status === 403) {
     return 'Azure Blob refused the sign-in. This account needs Storage Blob Data Contributor on the container.';
   }
   if (status === 404) return 'Azure Blob container was not found. Check the storage account and container on Settings.';
-  return publicError((message && message[1]) || `Azure Blob upload failed (HTTP ${status}).`);
+  const verb = action === 'download' ? 'download' : action === 'list' ? 'list' : 'upload';
+  return publicError((message && message[1]) || `Azure Blob ${verb} failed (HTTP ${status}).`);
+}
+
+function blobBaseUrl(account, container) {
+  const storageAccount = normalizeStorageAccount(account);
+  const blobContainer = normalizeContainer(container);
+  if (!storageAccount || !blobContainer) throw new Error('Enter a storage account and a blob container.');
+  return { storageAccount, blobContainer, root: `https://${storageAccount}.blob.core.windows.net/${blobContainer}` };
+}
+
+function blobObjectUrl(account, container, blobName) {
+  const { root } = blobBaseUrl(account, container);
+  const name = String(blobName || '');
+  if (!/^versa\/[A-Za-z0-9._-]+$/.test(name)) throw new Error('Backup file name cannot be used.');
+  return `${root}/${name.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+async function responseText(response) {
+  if (typeof response.text === 'function') return response.text();
+  if (typeof response.arrayBuffer === 'function') return Buffer.from(await response.arrayBuffer()).toString('utf8');
+  return '';
+}
+
+async function responseBytes(response) {
+  if (typeof response.arrayBuffer === 'function') return Buffer.from(await response.arrayBuffer());
+  if (Buffer.isBuffer(response.body)) return response.body;
+  return Buffer.from(await responseText(response));
 }
 
 async function uploadSqliteBlob({ account, container, blobName, bytes, token, fetchImpl }) {
@@ -493,7 +520,7 @@ async function uploadSqliteBlob({ account, container, blobName, bytes, token, fe
   const name = String(blobName || '');
   if (!/^versa\/[A-Za-z0-9._-]+$/.test(name)) throw new Error('Backup file name cannot be uploaded.');
   const fetchFn = httpFetch(fetchImpl);
-  const url = `https://${storageAccount}.blob.core.windows.net/${blobContainer}/${name.split('/').map(encodeURIComponent).join('/')}`;
+  const url = blobObjectUrl(storageAccount, blobContainer, name);
   const response = await fetchFn(url, {
     method: 'PUT',
     headers: {
@@ -506,10 +533,62 @@ async function uploadSqliteBlob({ account, container, blobName, bytes, token, fe
     body: bytes,
   });
   if (!response.ok) {
-    const text = typeof response.text === 'function' ? await response.text() : '';
-    throw new Error(blobError(response.status, text));
+    const text = await responseText(response);
+    throw new Error(blobError(response.status, text, 'upload'));
   }
   return { account: storageAccount, container: blobContainer, blobName: name };
+}
+
+function newestBooksBlob(names) {
+  const books = (names || []).filter((name) => /^versa\/ledger-local-[A-Za-z0-9._-]+\.sqlite$/i.test(name));
+  books.sort();
+  return books.length ? books[books.length - 1] : '';
+}
+
+async function listSqliteBlobs({ account, container, token, fetchImpl }) {
+  if (!token) throw new Error('Sign in to Azure on Settings.');
+  const { storageAccount, blobContainer, root } = blobBaseUrl(account, container);
+  const fetchFn = httpFetch(fetchImpl);
+  const url = `${root}?restype=container&comp=list&prefix=${encodeURIComponent('versa/')}`;
+  const response = await fetchFn(url, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'x-ms-version': '2023-11-03',
+    },
+  });
+  const text = await responseText(response);
+  if (!response.ok) throw new Error(blobError(response.status, text, 'list'));
+  const names = [];
+  const pattern = /<Name>([^<]+)<\/Name>/g;
+  let match = pattern.exec(text);
+  while (match) {
+    names.push(match[1]);
+    match = pattern.exec(text);
+  }
+  return { account: storageAccount, container: blobContainer, names, latest: newestBooksBlob(names) };
+}
+
+async function downloadSqliteBlob({ account, container, blobName, token, fetchImpl }) {
+  if (!token) throw new Error('Sign in to Azure on Settings.');
+  const url = blobObjectUrl(account, container, blobName);
+  const fetchFn = httpFetch(fetchImpl);
+  const response = await fetchFn(url, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'x-ms-version': '2023-11-03',
+    },
+  });
+  if (!response.ok) {
+    const text = await responseText(response);
+    throw new Error(blobError(response.status, text, 'download'));
+  }
+  const bytes = await responseBytes(response);
+  if (bytes.subarray(0, 15).toString() !== 'SQLite format 3') {
+    throw new Error('Azure Blob did not return a SQLite books file.');
+  }
+  return { blobName, bytes };
 }
 
 module.exports = {
@@ -535,6 +614,9 @@ module.exports = {
   publicStatus,
   accessToken,
   uploadSqliteBlob,
+  listSqliteBlobs,
+  downloadSqliteBlob,
+  newestBooksBlob,
   resetSignInState,
   accountFromIdToken,
 };

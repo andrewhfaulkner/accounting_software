@@ -166,9 +166,11 @@ contextBridge.exposeInMainWorld('api', {
     backupState: () => ipcRenderer.invoke('settings:backupState'),
     backupNow: (dest) => ipcRenderer.invoke('settings:backupNow', dest),
     restore: (filePath) => ipcRenderer.invoke('settings:restore', filePath),
+    restoreRemote: (source) => ipcRenderer.invoke('settings:restoreRemote', source),
     pickRestore: () => ipcRenderer.invoke('settings:pickRestore'),
     remoteSave: (p) => ipcRenderer.invoke('settings:remoteSave', p),
     azureSave: (p) => ipcRenderer.invoke('settings:azureSave', p),
+    personalSave: (p) => ipcRenderer.invoke('settings:personalSave', p),
     connect: (id) => ipcRenderer.invoke('settings:connect', id),
   },
   azure: {

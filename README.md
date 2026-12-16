@@ -12,6 +12,7 @@ Simple free desktop accounting MVP for Windows. Track expenses and invoices offl
 - **CRM**: pipeline (lead → won/lost), products with taxability and income accounts, quotes, tasks and activity history, customer dedupe/import
 - **Deal to invoice**: a won deal or an accepted quote creates a draft invoice. Sending and paying it posts the ledger and updates the deal.
 - Local persistence via SQLite (`sql.js`) under the Electron user data folder (`ledger-local.sqlite`)
+- **Backup**: timestamped SQLite snapshots. Backup Now can upload that snapshot to Azure Blob and to a personal backup address. Restore replaces the local file from a backup file, Azure, or that address. The books stay in the local file, including offline.
 
 ## Requirements
 
@@ -44,3 +45,19 @@ The SQLite file stays in the existing Electron user data directory:
 `%APPDATA%\ledger-local\ledger-local.sqlite`
 
 Authoritative tables: `clients`, `expenses`, `invoices`, `invoice_items`, `invoice_status_history`, `invoice_audit_events`. Create/edit/delete flush to that file (soft-delete via `deleted_at`).
+
+The ledger rules are in `docs/books-contract.md`. Do not open that SQLite file over a network share.
+
+## Personal backup box
+
+A tiny receiver stores backup snapshots. It is not a live ledger server.
+
+From the project folder:
+
+```bash
+node backup/versa-backup-box.js --dir ./versa-snapshots --port 8787
+```
+
+The same file is copied beside the portable app as `versa-backup-box.js`.
+
+That command serves plain HTTP on localhost. For HTTPS, pass `--cert` and `--key`. Optional `--token` must match the token saved in Versa under Settings, Database Backup. Point the personal backup URL at the box, for example `http://127.0.0.1:8787`. Backup Now PUTs a timestamped `.sqlite` copy. Restore downloads `GET /latest`.

@@ -365,6 +365,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .app-modal-message { margin: 0 0 16px; white-space: pre-wrap; line-height: 1.45; }
 .app-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.app-modal-choices { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; }
+.app-modal-choices .btn { width: 100%; text-align: left; }
 
 .pdf-preview {
   position: fixed; inset: 0; z-index: 1100; display: grid; place-items: center;

@@ -6,6 +6,7 @@ const db = require('./db');
 const secrets = require('./secrets');
 const azure = require('./azure');
 const azureBooks = require('./azure-books');
+const personalBackup = require('./personal-backup');
 const updates = require('./updates');
 const { appUserModelId } = require('./app-id');
 
@@ -53,9 +54,12 @@ function remoteStatus(state) {
 function backupView() {
   const state = db.backupState();
   let hasToken = false;
+  let hasPersonalToken = false;
   let azureSignIn = { phase: 'idle', signedIn: false, account: '', userCode: '', verificationUri: '', message: '', error: '' };
   try {
-    hasToken = !!secrets.readSecret(app.getPath('userData'), safeStorage).token;
+    const stored = secrets.readSecret(app.getPath('userData'), safeStorage);
+    hasToken = !!stored.token;
+    hasPersonalToken = !!stored.personalToken;
   } catch (_) {}
   try {
     azureSignIn = azure.publicStatus(app.getPath('userData'), safeStorage);
@@ -66,6 +70,9 @@ function backupView() {
     has_token: hasToken,
     status_label: remoteStatus(state),
     azure_backup_enabled: Number(state.azure_backup_enabled) === 1,
+    personal_enabled: Number(state.personal_enabled) === 1,
+    has_personal_token: hasPersonalToken,
+    backup_target_label: db.backupTargetLabel(state),
     azure_signed_in: !!azureSignIn.signedIn,
     azure_account: azureSignIn.account || '',
     azure_sign_in: {
@@ -117,6 +124,88 @@ async function connectAzureLink(link) {
   const opened = await azureBooks.openLinkedSql({ link, booksPath: books, token });
   if (db.getDatabasePath() !== books) throw new Error('The open books must stay in the local SQLite file.');
   return opened;
+}
+
+function personalToken() {
+  try {
+    return String(secrets.readSecret(app.getPath('userData'), safeStorage).personalToken || '');
+  } catch (_) {
+    return '';
+  }
+}
+
+async function uploadPersonalSnapshot(filePath) {
+  const state = db.backupState();
+  if (!Number(state.personal_enabled) || !state.personal_url) return { skipped: true };
+  try {
+    const uploaded = await personalBackup.uploadSnapshot({
+      baseUrl: state.personal_url,
+      filePath,
+      token: personalToken(),
+    });
+    db.recordPersonalBackup({ ok: true });
+    return { ok: true, fileName: uploaded.fileName, url: uploaded.url };
+  } catch (error) {
+    const message = reachError(error, 'Versa could not upload the snapshot to the personal backup address.');
+    try { db.recordPersonalBackup({ ok: false, error: message }); } catch (_) {}
+    return { ok: false, error: message };
+  }
+}
+
+function writeRestoreTemp(bytes, label) {
+  if (!bytes || bytes.subarray(0, 15).toString() !== 'SQLite format 3') {
+    throw new Error('That download is not a Versa SQLite backup.');
+  }
+  const dir = path.join(os.tmpdir(), 'versa-restore');
+  fs.mkdirSync(dir, { recursive: true });
+  const dest = path.join(dir, `${label}-${Date.now()}.sqlite`);
+  fs.writeFileSync(dest, bytes);
+  return dest;
+}
+
+async function downloadAzureRestoreFile() {
+  const state = db.backupState();
+  if (!state.azure_storage_account || !state.azure_container) {
+    throw new Error('Save an Azure storage account and container before restoring from Azure.');
+  }
+  try {
+    const token = await azure.accessToken({
+      dir: app.getPath('userData'),
+      safeStorage,
+      scope: azure.STORAGE_SCOPE,
+      tenant: state.azure_tenant,
+      clientId: state.azure_client_id,
+    });
+    const downloaded = await azureBooks.downloadLatestBackup({
+      booksPath: db.getDatabasePath(),
+      account: state.azure_storage_account,
+      container: state.azure_container,
+      token,
+    });
+    return { path: writeRestoreTemp(downloaded.bytes, 'azure'), blob: downloaded.blobName };
+  } catch (error) {
+    throw new Error(reachError(error, 'Versa could not download a snapshot from Azure.'));
+  }
+}
+
+function reachError(error, fallback) {
+  const message = String((error && error.message) || fallback);
+  if (/fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|certificate|CERT_/i.test(message)) return fallback;
+  return message;
+}
+
+async function downloadPersonalRestoreFile() {
+  const state = db.backupState();
+  if (!state.personal_url) throw new Error('Save a personal backup address before restoring from it.');
+  try {
+    const downloaded = await personalBackup.downloadLatest({
+      baseUrl: state.personal_url,
+      token: personalToken(),
+    });
+    return { path: writeRestoreTemp(downloaded.bytes, 'personal'), url: downloaded.url };
+  } catch (error) {
+    throw new Error(reachError(error, 'Versa could not download a snapshot from the personal backup address.'));
+  }
 }
 
 async function uploadRemoteSnapshot() {
@@ -484,9 +573,26 @@ handle('settings:backupNow', async (_e, dest) => {
   const saved = db.backupCompanyFile(dest || '');
   const remote = await uploadRemoteSnapshot();
   const azureBackup = await uploadAzureBooks(saved.path);
-  return { ...saved, remote, azure: azureBackup, ...backupView() };
+  const personal = await uploadPersonalSnapshot(saved.path);
+  const azureOk = !!(azureBackup && azureBackup.ok);
+  const personalOk = !!(personal && personal.ok);
+  const target = azureOk && personalOk ? 'both' : azureOk ? 'azure' : personalOk ? 'personal' : 'local';
+  db.recordBackupTarget(target);
+  return { ...saved, remote, azure: azureBackup, personal, backup_target: target, ...backupView() };
 });
 handle('settings:restore', (_e, filePath) => db.restoreCompanyFile(filePath));
+handle('settings:restoreRemote', async (_e, source) => {
+  const kind = String(source || '');
+  const downloaded = kind === 'azure'
+    ? await downloadAzureRestoreFile()
+    : kind === 'personal'
+      ? await downloadPersonalRestoreFile()
+      : null;
+  if (!downloaded) throw new Error('Choose Azure or the personal backup address.');
+  const restored = await db.restoreCompanyFile(downloaded.path);
+  try { fs.unlinkSync(downloaded.path); } catch (_) {}
+  return { ...restored, source: kind, blob: downloaded.blob || '', url: downloaded.url || '' };
+});
 handle('settings:pickRestore', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Restore a Versa backup',
@@ -507,6 +613,14 @@ handle('settings:remoteSave', (_e, payload = {}) => {
 });
 handle('settings:azureSave', (_e, payload = {}) => {
   db.setAzureSettings(payload || {});
+  return backupView();
+});
+handle('settings:personalSave', (_e, payload = {}) => {
+  db.setPersonalBackup(payload || {});
+  if (payload.token) {
+    const current = secrets.readSecret(app.getPath('userData'), safeStorage);
+    secrets.writeSecret(app.getPath('userData'), { ...current, personalToken: String(payload.token) }, safeStorage);
+  }
   return backupView();
 });
 handle('azure:startSignIn', async () => {

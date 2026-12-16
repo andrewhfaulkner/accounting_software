@@ -304,17 +304,28 @@ function closeAppModal(result) {
     input.value = '';
     input.classList.add('hidden');
   }
+  const choices = $('app-modal-choices');
+  if (choices) {
+    choices.innerHTML = '';
+    choices.classList.add('hidden');
+  }
+  $('app-modal-ok').classList.remove('hidden');
   $('app-modal').classList.add('hidden');
   $('app-modal-cancel').classList.add('hidden');
   const resolve = modalResolver;
   modalResolver = null;
   if (resolve) resolve(value);
 }
+function cleanModalMessage(message) {
+  return String(message || '')
+    .replace(/^Error invoking remote method '[^']+':\s*/i, '')
+    .replace(/^(Error|TypeError):\s*/i, '');
+}
 function showAppModal(message, { confirm = false, prompt = false, okLabel, cancelLabel, defaultValue = '' } = {}) {
   return new Promise((resolve) => {
     if (modalResolver) closeAppModal(false);
     modalResolver = resolve;
-    $('app-modal-title').textContent = message;
+    $('app-modal-title').textContent = cleanModalMessage(message);
     const input = $('app-modal-input');
     if (input) {
       input.value = defaultValue;
@@ -356,6 +367,33 @@ function askText(message, defaultValue = '') {
 }
 function askSaveOrExit(message) {
   return showAppModal(message, { confirm: true, okLabel: 'Save', cancelLabel: 'Exit' });
+}
+function askChoice(message, choices) {
+  return new Promise((resolve) => {
+    if (modalResolver) closeAppModal(false);
+    modalResolver = resolve;
+    $('app-modal-title').textContent = cleanModalMessage(message);
+    const input = $('app-modal-input');
+    if (input) {
+      input.value = '';
+      input.classList.add('hidden');
+    }
+    const box = $('app-modal-choices');
+    box.innerHTML = (choices || []).map(
+      (choice) => `<button type="button" class="btn ghost" data-modal-choice="${escapeHtml(choice.id)}">${escapeHtml(choice.label)}</button>`
+    ).join('');
+    box.classList.remove('hidden');
+    box.querySelectorAll('[data-modal-choice]').forEach((button) => {
+      button.addEventListener('click', () => closeAppModal(button.dataset.modalChoice));
+    });
+    $('app-modal-ok').classList.add('hidden');
+    $('app-modal-cancel').textContent = 'Cancel';
+    $('app-modal-cancel').classList.remove('hidden');
+    $('app-modal').classList.remove('hidden');
+    const first = box.querySelector('button');
+    if (first) first.focus();
+    else $('app-modal-cancel').focus();
+  });
 }
 
 let pendingNewCustomer = null;
@@ -2641,7 +2679,7 @@ async function renderSettings() {
          <p class="muted">The open books stay in the SQLite file on this computer. Backup Now writes a timestamped copy after saving every pending change. Close other copies of Versa before you restore.</p>
          <div class="record-card">
            <div class="muted">Local books</div><strong class="settings-path">${escapeHtml(booksPath)}</strong>
-           <div class="meta">Last backup ${escapeHtml(backup.last_local_backup_at || 'never')}${backup.last_local_backup_path ? ` · ${escapeHtml(backup.last_local_backup_path)}` : ''}</div>
+           <div class="meta">Last backup ${escapeHtml(backup.last_local_backup_at ? formatBackupTime(backup.last_local_backup_at) : 'never')}${backup.backup_target_label ? ` · ${escapeHtml(backup.backup_target_label)}` : ''}${backup.last_local_backup_path ? ` · ${escapeHtml(backup.last_local_backup_path)}` : ''}</div>
            <div class="meta">${escapeHtml(backup.status_label || 'Local only')}</div>
          </div>
          <div class="detail-actions">
@@ -2670,6 +2708,17 @@ async function renderSettings() {
            </div>
            <button type="button" class="btn ghost" id="remote-save">Save remote backup</button>
          </details>
+       </div>
+       <div class="settings-block">
+         <strong>Personal backup address</strong>
+         <p class="muted">Backup Now can PUT a timestamped copy of the saved SQLite file to this address. Use HTTPS, or plain HTTP only when the backup box is on this computer. The token stays on this computer, outside the books file. Restore can pull the newest snapshot from the same address.</p>
+         <div class="field-grid">
+           <label class="field full">HTTPS URL<input id="personal-url" value="${escapeHtml(backup.personal_url || '')}" placeholder="https://backup.example or http://127.0.0.1:8787" autocomplete="off" /></label>
+           <label class="field full">Access token<input id="personal-token" type="password" placeholder="${backup.has_personal_token ? 'Saved — leave blank to keep' : 'Optional bearer token'}" /></label>
+           <label class="field checkbox-field full"><input id="personal-on" type="checkbox" ${backup.personal_enabled ? 'checked' : ''}/> Upload the SQLite books to this address on Backup Now</label>
+         </div>
+         <div class="meta">${backup.personal_last_error ? `Personal backup failed — ${escapeHtml(backup.personal_last_error)}` : backup.personal_last_success_at ? `Last personal backup ${escapeHtml(formatBackupTime(backup.personal_last_success_at))}` : 'Personal backup has not run yet.'}</div>
+         <button type="button" class="btn ghost" id="personal-save">Save personal backup</button>
        </div>
        <div class="settings-block">
          <strong>Azure</strong>
@@ -2853,7 +2902,19 @@ async function renderSettings() {
         : result.azure && result.azure.ok
           ? `\nAzure Blob: ${result.azure.account}/${result.azure.container}/${result.azure.blob}`
           : '';
-      await notify(`Backup saved to:\n${result.path}${remoteNote}${azureNote}`);
+      const personalNote = result.personal && result.personal.ok === false
+        ? `\nPersonal backup failed — ${result.personal.error}`
+        : result.personal && result.personal.ok
+          ? `\nPersonal backup: ${result.personal.fileName || result.personal.url}`
+          : '';
+      const targetNote = result.backup_target === 'both'
+        ? '\nTarget: Azure and personal'
+        : result.backup_target === 'azure'
+          ? '\nTarget: Azure'
+          : result.backup_target === 'personal'
+            ? '\nTarget: personal'
+            : '\nTarget: local';
+      await notify(`Backup saved to:\n${result.path}${targetNote}${remoteNote}${azureNote}${personalNote}`);
       await renderSettings();
     } catch (error) {
       await notify(error.message);
@@ -2864,15 +2925,39 @@ async function renderSettings() {
   bind('settings-export-excel', 'click', () => exportExcelWorkbook());
   bind('settings-restore', 'click', async () => {
     const ok = await askConfirm(
-      'Restore replaces the open books with the file you choose. Versa saves a safety copy beside the current file first. Close every other copy of Versa before continuing.'
+      'Restore replaces the open books with the snapshot you choose. Versa saves a safety copy beside the current file first. Close every other copy of Versa before continuing. Do not open the books file over a network share.'
     );
     if (!ok) return;
+    const source = await askChoice('Restore the local books from', [
+      { id: 'file', label: 'A backup file on this computer' },
+      { id: 'azure', label: 'Azure' },
+      { id: 'personal', label: 'Personal backup address' },
+    ]);
+    if (!source) return;
     try {
-      const chosen = await window.api.settings.pickRestore();
-      if (!chosen || chosen.canceled || !chosen.path) return;
-      const restored = await window.api.settings.restore(chosen.path);
+      let restored;
+      if (source === 'file') {
+        const chosen = await window.api.settings.pickRestore();
+        if (!chosen || chosen.canceled || !chosen.path) return;
+        restored = await window.api.settings.restore(chosen.path);
+      } else {
+        restored = await window.api.settings.restoreRemote(source);
+      }
       await notify(`Books restored. Safety copy:\n${restored.safety}`);
       window.location.reload();
+    } catch (error) {
+      await notify(error.message);
+    }
+  });
+  bind('personal-save', 'click', async () => {
+    try {
+      await window.api.settings.personalSave({
+        url: $('personal-url').value.trim(),
+        enabled: $('personal-on').checked,
+        token: $('personal-token').value,
+      });
+      await notify($('personal-on').checked ? 'Personal backup saved.' : 'Personal backup turned off. Local backup is unchanged.');
+      await renderSettings();
     } catch (error) {
       await notify(error.message);
     }

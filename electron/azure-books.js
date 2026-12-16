@@ -37,7 +37,23 @@ async function uploadBackupFile({ filePath, booksPath, account, container, token
   return uploaded;
 }
 
+async function downloadLatestBackup({ booksPath, account, container, token, fetchImpl }) {
+  azure.assertLocalBooks(booksPath);
+  const listed = await azure.listSqliteBlobs({ account, container, token, fetchImpl });
+  if (!listed.latest) throw new Error('Azure Blob has no Versa books snapshot to restore.');
+  const downloaded = await azure.downloadSqliteBlob({
+    account,
+    container,
+    blobName: listed.latest,
+    token,
+    fetchImpl,
+  });
+  azure.assertLocalBooks(booksPath);
+  return { blobName: listed.latest, bytes: downloaded.bytes, account: listed.account, container: listed.container };
+}
+
 module.exports = {
   openLinkedSql,
   uploadBackupFile,
+  downloadLatestBackup,
 };
