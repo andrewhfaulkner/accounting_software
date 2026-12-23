@@ -7,3 +7,6 @@ Thumbs.db
 *.secret
 backup-key.bin
 azure-token.json
+__pycache__/
+*.pyc
+.pytest_cache/

@@ -46,7 +46,9 @@ The SQLite file stays in the existing Electron user data directory:
 
 Authoritative tables: `clients`, `expenses`, `invoices`, `invoice_items`, `invoice_status_history`, `invoice_audit_events`. Create/edit/delete flush to that file (soft-delete via `deleted_at`).
 
-The ledger rules are in `docs/books-contract.md`. Do not open that SQLite file over a network share.
+The ledger rules are in `docs/books-contract.md`. The write inventory and keys that must stay identical are in `docs/ledger-contract.md`. Do not open that SQLite file over a network share.
+
+The Python core in `python/versa` ports those ledger, CRM, and invoice rules to the same SQLite schema. The desktop portable does not run Python. Prove the core with `cd python && python3 -m unittest discover -s tests -v`.
 
 ## Personal backup box
 
