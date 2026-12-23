@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld('api', {
   customers: {
     list: (f) => ipcRenderer.invoke('customers:list', f),
     get: (id) => ipcRenderer.invoke('customers:get', id),
+    getByAccountNumber: (accountNumber) => ipcRenderer.invoke('customers:getByAccountNumber', accountNumber),
+    nextAccountNumber: () => ipcRenderer.invoke('customers:nextAccountNumber'),
     create: (p) => ipcRenderer.invoke('customers:create', p),
     update: (id, p) => ipcRenderer.invoke('customers:update', id, p),
     delete: (id) => ipcRenderer.invoke('customers:delete', id),

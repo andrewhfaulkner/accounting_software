@@ -1309,7 +1309,7 @@ function customerPipelineHtml(row) {
   </div>`;
 }
 
-function renderCustomerDetail(row) {
+function renderCustomerDetail(row, previewAccountNumber = '') {
   const isNew = !row;
   let contacts = (row?.contacts?.length ? row.contacts : [{ name: row?.contact || '', email: row?.email || '', phone: row?.phone || '', is_primary: true, is_billing: true }]).map((c) => ({ ...c }));
   let accounts = (row?.accounts || []).map((a) => ({ ...a }));
@@ -1353,7 +1353,7 @@ function renderCustomerDetail(row) {
     <div class="field-grid">
       <div class="company-section-title">Customer</div>
       <label class="field">Name<input id="d-name" value="${escapeHtml(row?.name || '')}" /></label>
-      <label class="field">Account #<input id="d-acct" value="${escapeHtml(row?.account_number || '')}" /></label>
+      <label class="field">Account #<input id="d-acct" value="${escapeHtml(row?.account_number || previewAccountNumber || '')}" /></label>
       <label class="field">Primary contact<input id="d-contact" value="${escapeHtml(row?.contact || '')}" /></label>
       <label class="field">Phone<input id="d-phone" value="${escapeHtml(row?.phone || '')}" /></label>
       <label class="field">Email<input id="d-email" value="${escapeHtml(row?.email || '')}" /></label>
@@ -1594,7 +1594,7 @@ function renderCustomerDetail(row) {
   });
   $('c-act-save').addEventListener('click', async () => {
     if (isNew) {
-      await notify('Save the customer before recording an interaction.');
+      await notify('This note will be saved with the customer.');
       return;
     }
     if (!$('c-act-subject').value.trim() && !$('c-act-body').value.trim()) {
@@ -1696,6 +1696,14 @@ function renderCustomerDetail(row) {
     try {
       syncContactsFromDom();
       syncAccountsFromDom();
+      const draftNote = isNew
+        ? {
+            activity_type: $('c-act-type')?.value || 'note',
+            due_date: $('c-act-due')?.value || null,
+            subject: $('c-act-subject')?.value.trim() || '',
+            body: $('c-act-body')?.value.trim() || '',
+          }
+        : null;
       const payload = {
         name: $('d-name').value.trim(),
         account_number: $('d-acct').value.trim(),
@@ -1751,6 +1759,19 @@ function renderCustomerDetail(row) {
       const saved = isNew
         ? await window.api.customers.create(payload)
         : await window.api.customers.update(row.id, payload);
+      if (isNew && draftNote && (draftNote.subject || draftNote.body) && window.api.crm?.activities?.create) {
+        try {
+          await window.api.crm.activities.create({
+            customer_id: saved.id,
+            activity_type: draftNote.activity_type,
+            due_date: draftNote.due_date,
+            subject: draftNote.subject,
+            body: draftNote.body,
+          });
+        } catch (error) {
+          await notify(error.message);
+        }
+      }
       pendingNewCustomer = null;
       state.creating = false;
       state.selectedId = saved.id;
@@ -3092,7 +3113,12 @@ async function showSelectedDetail() {
   }
   if (state.creating) {
     if (state.tab === 'accounts') return renderAccountDetail(null);
-    if (state.tab === 'customers') return renderPartyDetail('customers', null);
+    if (state.tab === 'customers') {
+      const preview = window.api.customers.nextAccountNumber
+        ? await window.api.customers.nextAccountNumber()
+        : '';
+      return renderCustomerDetail(null, preview);
+    }
     if (state.tab === 'vendors') return renderPartyDetail('vendors', null);
     if (state.tab === 'invoices') return renderInvoiceDetail(null);
     if (state.tab === 'expenses') return renderExpenseDetail(null);

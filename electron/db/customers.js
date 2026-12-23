@@ -176,6 +176,132 @@ function assertExternalCrmId(externalId, exceptId) {
   }
 }
 
+function normalizeAccountNumber(value) {
+  return String(value || '').trim();
+}
+
+function liveAccountNumbers(exceptId) {
+  return queryAll(
+    `SELECT id, account_number FROM customers
+     WHERE deleted_at IS NULL AND account_number <> ''`
+  )
+    .filter((row) => Number(row.id) !== Number(exceptId || 0))
+    .map((row) => normalizeAccountNumber(row.account_number))
+    .filter(Boolean);
+}
+
+function nextCustomerAccountNumber(exceptId) {
+  const used = new Set(liveAccountNumbers(exceptId));
+  const numeric = [...used].filter((value) => /^\d+$/.test(value)).map((value) => Number(value));
+  let candidate = numeric.length ? Math.max(...numeric) + 1 : 1001;
+  while (used.has(String(candidate))) candidate += 1;
+  return String(candidate);
+}
+
+function accountNumberFromAccounts(accounts, exceptId) {
+  const rows = Array.isArray(accounts) ? accounts : [];
+  const ordered = [...rows].sort((a, b) => Number(!!b.is_default) - Number(!!a.is_default));
+  const used = new Set(liveAccountNumbers(exceptId));
+  for (const account of ordered) {
+    const value = normalizeAccountNumber(account && account.account_number);
+    if (value && !used.has(value)) return value;
+  }
+  return '';
+}
+
+function assertCustomerAccountNumber(accountNumber, exceptId) {
+  const value = normalizeAccountNumber(accountNumber);
+  if (!value) throw new Error('Customer account number is required');
+  const row = queryAll(
+    `SELECT id FROM customers WHERE deleted_at IS NULL AND account_number = ? LIMIT 1`,
+    [value]
+  )[0];
+  if (row && Number(row.id) !== Number(exceptId || 0)) {
+    throw new Error('Another customer already uses this account number');
+  }
+}
+
+function resolveCustomerAccountNumber({ requested, accounts, customerId, keepExisting }) {
+  const value = normalizeAccountNumber(requested);
+  if (value) {
+    assertCustomerAccountNumber(value, customerId);
+    return value;
+  }
+  if (keepExisting && customerId) {
+    const stored = queryAll(
+      `SELECT account_number FROM customers WHERE id = ? AND deleted_at IS NULL`,
+      [Number(customerId)]
+    )[0];
+    const existing = normalizeAccountNumber(stored && stored.account_number);
+    if (existing) return existing;
+  }
+  const fromList = accountNumberFromAccounts(
+    accounts || (customerId ? listCustomerAccounts(customerId) : []),
+    customerId
+  );
+  if (fromList) return fromList;
+  return nextCustomerAccountNumber(customerId);
+}
+
+function persistCustomerAccountNumber(id, accountNumber) {
+  core.database().run(
+    `UPDATE customers SET account_number=?, updated_at=datetime('now') WHERE id=? AND deleted_at IS NULL`,
+    [normalizeAccountNumber(accountNumber), Number(id)]
+  );
+}
+
+function ensureCustomerAccountNumber(id) {
+  const row = queryAll(`SELECT id, account_number FROM customers WHERE id = ? AND deleted_at IS NULL`, [Number(id)])[0];
+  if (!row) return '';
+  const current = normalizeAccountNumber(row.account_number);
+  if (current) return current;
+  const assigned = resolveCustomerAccountNumber({
+    requested: '',
+    accounts: listCustomerAccounts(id),
+    customerId: id,
+    keepExisting: false,
+  });
+  persistCustomerAccountNumber(id, assigned);
+  persist();
+  return assigned;
+}
+
+function backfillCustomerAccountNumbers() {
+  const live = queryAll(
+    `SELECT id, account_number FROM customers WHERE deleted_at IS NULL ORDER BY id`
+  );
+  const kept = new Set();
+  live.forEach((row) => {
+    const current = normalizeAccountNumber(row.account_number);
+    if (current && !kept.has(current)) {
+      kept.add(current);
+      if (current !== row.account_number) persistCustomerAccountNumber(row.id, current);
+      return;
+    }
+    const fromList = accountNumberFromAccounts(listCustomerAccounts(row.id), row.id);
+    let assigned = fromList && !kept.has(fromList) ? fromList : '';
+    if (!assigned) {
+      assigned = nextCustomerAccountNumber();
+      while (kept.has(assigned)) {
+        assigned = String(Number(assigned) + 1);
+      }
+    }
+    persistCustomerAccountNumber(row.id, assigned);
+    kept.add(assigned);
+  });
+}
+
+function getCustomerByAccountNumber(accountNumber) {
+  assertDb();
+  const value = normalizeAccountNumber(accountNumber);
+  if (!value) return null;
+  const row = queryAll(
+    `SELECT id FROM customers WHERE account_number = ? AND deleted_at IS NULL LIMIT 1`,
+    [value]
+  )[0];
+  return row ? getCustomer(row.id) : null;
+}
+
 function listCustomers({ search = '' } = {}) {
   assertDb();
   const params = [];
@@ -194,6 +320,7 @@ function listCustomers({ search = '' } = {}) {
 
 function getCustomer(id) {
   assertDb();
+  ensureCustomerAccountNumber(id);
   const row = mapCustomerRow(
     queryAll(`SELECT * FROM customers WHERE id = ? AND deleted_at IS NULL`, [Number(id)])[0]
   );
@@ -209,7 +336,14 @@ function getCustomer(id) {
 function createCustomer(payload) {
   assertDb();
   const fields = customerPayloadFields(payload);
+  fields.account_number = resolveCustomerAccountNumber({
+    requested: fields.account_number,
+    accounts: payload.accounts,
+    customerId: null,
+    keepExisting: false,
+  });
   assertExternalCrmId(fields.external_crm_id);
+  assertCustomerAccountNumber(fields.account_number);
   core.database().run(
     `INSERT INTO customers
       (name, contact, email, address, phone, website, billing_email,
@@ -272,7 +406,14 @@ function updateCustomer(id, payload) {
   const existing = getCustomer(id);
   if (!existing) throw new Error('Customer not found');
   const fields = customerPayloadFields(payload, existing);
+  fields.account_number = resolveCustomerAccountNumber({
+    requested: payload.account_number != null ? payload.account_number : existing.account_number,
+    accounts: Array.isArray(payload.accounts) ? payload.accounts : existing.accounts,
+    customerId: id,
+    keepExisting: payload.account_number == null,
+  });
   assertExternalCrmId(fields.external_crm_id, id);
+  assertCustomerAccountNumber(fields.account_number, id);
   core.database().run(
     `UPDATE customers SET
       name=?, contact=?, email=?, address=?, phone=?, website=?, billing_email=?,
@@ -438,6 +579,9 @@ module.exports = {
   replaceCustomerAccounts,
   customerPayloadFields,
   assertExternalCrmId,
+  nextCustomerAccountNumber,
+  backfillCustomerAccountNumbers,
+  getCustomerByAccountNumber,
   listCustomers,
   getCustomer,
   createCustomer,

@@ -48,6 +48,8 @@ const api = {
   cashFlowSimple: reports.cashFlowSimple,
   listCustomers: customers.listCustomers,
   getCustomer: customers.getCustomer,
+  getCustomerByAccountNumber: customers.getCustomerByAccountNumber,
+  nextCustomerAccountNumber: customers.nextCustomerAccountNumber,
   listWorkLogs: customers.listWorkLogs,
   createWorkLog: customers.createWorkLog,
   deleteWorkLog: customers.deleteWorkLog,

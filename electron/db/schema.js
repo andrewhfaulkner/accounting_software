@@ -411,9 +411,14 @@ function migrate() {
   seedEntityProfile();
   if (core.workApi()) core.workApi().migrateSchema();
   if (core.contractsApi()) core.contractsApi().migrateSchema();
+  require('./customers').backfillCustomerAccountNumbers();
   [
     'CREATE INDEX IF NOT EXISTS idx_customers_normalized_name ON customers(normalized_name)',
     'CREATE INDEX IF NOT EXISTS idx_customers_deleted_at ON customers(deleted_at)',
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_account_number
+      ON customers(account_number)
+      WHERE deleted_at IS NULL`,
+    'CREATE INDEX IF NOT EXISTS idx_customer_accounts_account_number ON customer_accounts(account_number)',
     'CREATE INDEX IF NOT EXISTS idx_invoices_customer_id ON invoices(customer_id)',
     'CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status)',
     'CREATE INDEX IF NOT EXISTS idx_invoices_issue_date ON invoices(issue_date)',
