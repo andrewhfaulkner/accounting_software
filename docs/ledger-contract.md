@@ -1,6 +1,6 @@
 # Versa ledger contract
 
-This note freezes the writes and ledger rules of the current Electron app. Phase 0 lists every write. Phase 1 ports the ledger, CRM, and invoice rules to the Python core in `python/versa`. The desktop portable still writes SQLite directly. This contract is not a user-facing change.
+This note freezes the writes and ledger rules of the current Electron app. Phase 0 lists every write. Phase 1 ports the ledger, CRM, and invoice rules to the Python core in `python/versa`. Phase 2 exposes that core as a localhost HTTPS API (`docs/api.md`). The desktop portable still writes SQLite directly and does not call the API. This contract is not a user-facing change.
 
 `docs/books-contract.md` still covers backup snapshots, restore, and the rule that two computers must not share one SQLite file over a network.
 
@@ -104,3 +104,7 @@ Opening a customer or a blank-number row can also write `account_number`. Tax wo
 The Python core uses this same SQLite schema. Numbered migrations copy the database file before each migrate. The Electron portable does not run Python and keeps its current direct SQLite path.
 
 Phase 1 proves customer count, open invoices, trial balance, unique account numbers, notes kept on a new customer, posted invoice lines locked, paid as status-only, and balanced journals. Client-work retainers, contracts, PDF freeze, tax calendar writes, and backup settings stay on the desktop path until a later phase. Invoice posting still honors `suppress_journal` and `defer_on_post` so those rows stay consistent if a copied books file already has them.
+
+## What Phase 2 puts behind HTTPS
+
+The localhost API in `python/versa/api.py` calls that Python core. It covers customers, notes, invoices, payments, expenses, journals, chart accounts, and customer account numbers. Posted invoice lines stay locked, paid stays status-only, journals stay balanced, account numbers stay unique, and notes stay with the customer. The desktop app is not pointed at the API.
