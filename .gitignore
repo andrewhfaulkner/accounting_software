@@ -10,3 +10,4 @@ azure-token.json
 __pycache__/
 *.pyc
 .pytest_cache/
+.versa-certs/
