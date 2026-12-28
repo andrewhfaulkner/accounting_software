@@ -66,6 +66,21 @@ class LedgerApiTests(unittest.TestCase):
             "/journals",
             "/accounts",
             "/notes",
+            "/vendors",
+            "/products",
+            "/deals",
+            "/quotes",
+            "/work-logs",
+            "/work/members",
+            "/work/engagements",
+            "/work/tasks",
+            "/work/time",
+            "/work/time/start",
+            "/work/retainers/receipts",
+            "/work/retainers/recognitions",
+            "/work/passthrough",
+            "/work/invoices",
+            "/contracts",
         }
         expected = status
         if expected is None:
@@ -294,6 +309,116 @@ class LedgerApiTests(unittest.TestCase):
         self.assertIn("cannot be edited", str(body.get("error", "")).lower())
         locked = self.ok("GET", f"/invoices/{sent['id']}")
         self.assertEqual(locked["items"][0]["description"], "Posted work")
+
+    def test_desktop_owned_routes(self):
+        health = self.ok("GET", "/health")
+        self.assertEqual(health["store"], "sqlalchemy")
+        customer = self.ok("POST", "/customers", {"name": "Work Co"})
+        vendor = self.ok("POST", "/vendors", {"name": "Paper Co", "is_1099": True})
+        self.assertEqual(vendor["name"], "Paper Co")
+        self.assertEqual(len(self.ok("GET", "/vendors")), 1)
+
+        product = self.ok("POST", "/products", {"name": "Retainer plan", "default_price": 500, "taxable": False})
+        deal = self.ok(
+            "POST",
+            "/deals",
+            {"customer_id": customer["id"], "name": "Website", "estimated_value": 500},
+        )
+        quote = self.ok(
+            "POST",
+            "/quotes",
+            {
+                "customer_id": customer["id"],
+                "deal_id": deal["id"],
+                "items": [{"product_id": product["id"], "description": "Retainer plan", "quantity": 1, "unit_price": 500}],
+            },
+        )
+        self.assertEqual(quote["status"], "draft")
+
+        work_log = self.ok(
+            "POST",
+            "/work-logs",
+            {"customer_id": customer["id"], "description": "Kickoff", "hours": 1.5},
+        )
+        self.assertEqual(work_log["hours"], 1.5)
+
+        member = self.ok("POST", "/work/members", {"name": "Alex", "bill_rate": 150, "cost_rate": 60})
+        engagement = self.ok(
+            "POST",
+            "/work/engagements",
+            {
+                "customer_id": customer["id"],
+                "name": "Monthly retainer",
+                "engagement_type": "retainer",
+                "monthly_amount": 500,
+            },
+        )
+        receipt = self.ok(
+            "POST",
+            "/work/retainers/receipts",
+            {"customer_id": customer["id"], "engagement_id": engagement["id"], "amount": 500},
+        )
+        self.assertEqual(receipt["deferred_balance"], 500)
+        self.assertTrue(self.ok("GET", "/reports/journals-balanced")["journals_balanced"])
+
+        contract = self.ok(
+            "POST",
+            "/contracts",
+            {"customer_id": customer["id"], "type": "retainer", "value": 500},
+        )
+        self.assertEqual(contract["type"], "retainer")
+
+        company = self.ok(
+            "PUT",
+            "/company",
+            {
+                "legal_name": "Versa Books LLC",
+                "address_line1": "100 Main",
+                "city": "Austin",
+                "state": "TX",
+            },
+        )
+        self.assertEqual(company["legal_name"], "Versa Books LLC")
+        logo = self.ok(
+            "PUT",
+            "/company/logo",
+            {
+                "mimeType": "image/png",
+                "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+            },
+        )
+        self.assertTrue(logo["has_logo"])
+
+        tax = self.ok("GET", "/tax")
+        self.assertTrue(tax["calendar"])
+
+        invoice = self.ok(
+            "POST",
+            "/invoices",
+            {
+                "customer_id": customer["id"],
+                "status": "sent",
+                "items": [{"description": "Posted work", "quantity": 1, "unit_price": 80}],
+            },
+        )
+        pdf = self.ok("GET", f"/invoices/{invoice['id']}/pdf")
+        self.assertTrue(pdf["base64"])
+        self.assertEqual(pdf["kind"], "issued")
+        again = self.ok("GET", f"/invoices/{invoice['id']}/pdf")
+        self.assertEqual(again["sha256"], pdf["sha256"])
+
+        exported = self.ok("GET", "/export/excel")
+        self.assertTrue(exported["base64"])
+        self.assertGreater(exported["byte_length"], 100)
+
+        backup = self.ok("POST", "/backup", {"dest_dir": self.tmp.name})
+        self.assertTrue(os.path.exists(backup["path"]))
+        self.ok("POST", "/customers", {"name": "After backup"})
+        self.assertEqual(self.ok("GET", "/reports/customer-count")["customer_count"], 2)
+        restored = self.ok("POST", "/restore", {"path": backup["path"]})
+        self.assertEqual(restored["path"], self.path)
+        self.assertEqual(self.ok("GET", "/reports/customer-count")["customer_count"], 1)
+        self.assertEqual(member["name"], "Alex")
 
 
 if __name__ == "__main__":

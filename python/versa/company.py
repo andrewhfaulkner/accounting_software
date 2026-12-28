@@ -13,6 +13,8 @@ ENTITY_TYPES = {
     "c_corp": {"id": "c_corp"},
 }
 SALES_TAX_COMBINED_MAX = 0.0825
+LOGO_MAX_BYTES = 750 * 1024
+LOGO_MIME_OK = {"image/png", "image/jpeg", "image/jpg"}
 
 
 def get_entity_profile(conn: sqlite3.Connection) -> dict:
@@ -133,3 +135,56 @@ def update_company_profile(conn: sqlite3.Connection, payload: dict | None = None
     audit(conn, "entity_profile", 1, "company_profile_updated", legal_name)
     conn.commit()
     return get_entity_profile(conn)
+
+
+def company_profile_complete(profile: dict | None = None) -> bool:
+    profile = profile or {}
+    return bool(
+        str(profile.get("legal_name") or "").strip()
+        and str(profile.get("address_line1") or "").strip()
+        and str(profile.get("city") or "").strip()
+        and str(profile.get("state") or "").strip()
+        and (profile.get("setup_complete") is True or int(profile.get("setup_complete") or 0) == 1)
+    )
+
+
+def get_company_profile(conn: sqlite3.Connection) -> dict:
+    profile = get_entity_profile(conn)
+    display = str(profile.get("dba_name") or "").strip() or str(profile.get("legal_name") or "").strip() or "Versa"
+    return {
+        **profile,
+        "needs_setup": not company_profile_complete(profile),
+        "display_name": display,
+    }
+
+
+def set_company_logo(conn: sqlite3.Connection, payload: dict | None = None) -> dict:
+    payload = payload or {}
+    mime = str(payload.get("mimeType") or payload.get("mime") or payload.get("logo_mime") or "").lower().strip()
+    data = str(payload.get("base64") or payload.get("logo_base64") or "").strip()
+    if data.startswith("data:") and ";base64," in data:
+        data = data.split(";base64,", 1)[1].strip()
+    if mime not in LOGO_MIME_OK:
+        raise ValueError("Logo must be PNG or JPEG (used on invoice PDFs).")
+    if not data:
+        raise ValueError("Logo file is empty.")
+    approx_bytes = (len(data) * 3) // 4
+    if approx_bytes > LOGO_MAX_BYTES:
+        raise ValueError("Logo must be under 750 KB.")
+    stored_mime = "image/jpeg" if mime == "image/jpg" else mime
+    conn.execute(
+        "UPDATE entity_profile SET logo_mime=?, logo_base64=?, updated_at=datetime('now') WHERE id=1",
+        (stored_mime, data),
+    )
+    audit(conn, "entity_profile", 1, "logo_updated")
+    conn.commit()
+    return get_company_profile(conn)
+
+
+def clear_company_logo(conn: sqlite3.Connection) -> dict:
+    conn.execute(
+        "UPDATE entity_profile SET logo_mime='', logo_base64='', updated_at=datetime('now') WHERE id=1"
+    )
+    audit(conn, "entity_profile", 1, "logo_cleared")
+    conn.commit()
+    return get_company_profile(conn)

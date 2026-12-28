@@ -1,6 +1,6 @@
 # Versa ledger contract
 
-This note freezes the writes and ledger rules of the current Electron app. Phase 0 lists every write. Phase 1 ports the ledger, CRM, and invoice rules to the Python core in `python/versa`. Phase 2 exposes that core as a localhost HTTPS API (`docs/api.md`). The desktop portable still writes SQLite directly and does not call the API. This contract is not a user-facing change.
+This note freezes the writes and ledger rules of the current Electron app. Phase 0 lists every write. Phase 1 ports the ledger, CRM, and invoice rules to the Python core in `python/versa`. Phase 2 exposes that core as a localhost HTTPS API (`docs/api.md`). The SQLAlchemy schema and the remaining API routes cover the writes the desktop still owns. The desktop portable still writes SQLite directly and does not call the API. Do not open the same books file from the desktop and the API at the same time. This contract is not a user-facing change.
 
 `docs/books-contract.md` still covers backup snapshots, restore, and the rule that two computers must not share one SQLite file over a network.
 
@@ -107,4 +107,4 @@ Phase 1 proves customer count, open invoices, trial balance, unique account numb
 
 ## What Phase 2 puts behind HTTPS
 
-The localhost API in `python/versa/api.py` calls that Python core. It covers customers, notes, invoices, payments, expenses, journals, chart accounts, and customer account numbers. Posted invoice lines stay locked, paid stays status-only, journals stay balanced, account numbers stay unique, and notes stay with the customer. The desktop app is not pointed at the API.
+The localhost API in `python/versa/api.py` calls that Python core through SQLAlchemy models. It covers customers, notes, invoices, payments, expenses, journals, chart accounts, customer account numbers, vendors, products, deals, quotes, work logs, client-work retainers, contracts, invoice PDFs, company profile and logo, tax calendar, Excel export, backup, and restore. Posted invoice lines stay locked, paid stays status-only, journals stay balanced, account numbers stay unique, and notes stay with the customer. Account number is the customer key. `customers.id` stays the row id. The desktop app is not pointed at the API.

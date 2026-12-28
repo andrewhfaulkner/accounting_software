@@ -5,7 +5,9 @@ from __future__ import annotations
 import sqlite3
 from typing import Any, Optional
 
-from .db import audit, last_id, query_all, query_one
+from .db import audit, current_year, last_id, money, query_all, query_one
+
+FORM_1099_NEC_THRESHOLD = 600
 
 
 def _map_vendor(row: Optional[dict]) -> Optional[dict]:
@@ -86,3 +88,30 @@ def delete_vendor(conn: sqlite3.Connection, vendor_id: int) -> dict:
     audit(conn, "vendor", vendor_id, "deleted")
     conn.commit()
     return {"ok": True}
+
+
+def vendor_pay_totals(conn: sqlite3.Connection, year: Any = None) -> list[dict]:
+    y = int(year or current_year())
+    rows = query_all(
+        conn,
+        """SELECT v.id, v.name, v.is_1099, v.tin_on_file,
+                  COALESCE(SUM(e.amount),0) AS paid
+           FROM vendors v
+           LEFT JOIN expenses e ON e.vendor_id = v.id AND e.deleted_at IS NULL
+             AND substr(e.date,1,4) = ?
+           WHERE v.deleted_at IS NULL
+           GROUP BY v.id
+           ORDER BY paid DESC, v.name COLLATE NOCASE""",
+        (str(y),),
+    )
+    return [
+        {
+            **row,
+            "is_1099": int(row.get("is_1099") or 0) == 1,
+            "tin_on_file": int(row.get("tin_on_file") or 0) == 1,
+            "paid": money(row.get("paid")),
+            "over1099Threshold": int(row.get("is_1099") or 0) == 1
+            and money(row.get("paid")) >= FORM_1099_NEC_THRESHOLD,
+        }
+        for row in rows
+    ]
