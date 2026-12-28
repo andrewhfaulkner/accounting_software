@@ -420,6 +420,43 @@ class LedgerApiTests(unittest.TestCase):
         self.assertEqual(self.ok("GET", "/reports/customer-count")["customer_count"], 1)
         self.assertEqual(member["name"], "Alex")
 
+    def test_desktop_client_routes(self):
+        year = datetime.now(timezone.utc).year
+        self.ok(
+            "PUT",
+            "/company",
+            {
+                "legal_name": "Versa Books LLC",
+                "address_line1": "1 Main",
+                "city": "Austin",
+                "state": "TX",
+                "require_complete": True,
+            },
+        )
+        customer = self.ok("POST", "/customers", {"name": "Desktop Client LLC"})
+        dashboard = self.ok("GET", f"/dashboard?year={year}")
+        self.assertEqual(dashboard["year"], year)
+        self.assertIn("profitAndLoss", dashboard)
+        self.assertIn("crm", dashboard)
+        pl = self.ok("GET", f"/reports/pl?year={year}")
+        self.assertEqual(pl["year"], year)
+        nxt = self.ok("GET", "/customers/next-account")
+        self.assertTrue(nxt["account_number"])
+        stages = self.ok("GET", "/crm/stages")
+        self.assertEqual(stages[0]["id"], "lead")
+        summary = self.ok("GET", f"/crm/summary?year={year}")
+        self.assertIn("openDealCount", summary)
+        matched = self.ok("POST", "/crm/match", {"name": "Desktop Client LLC"}, status=200)
+        self.assertEqual(matched["customer"]["id"], customer["id"])
+        imported = self.ok("POST", "/crm/import", {"rows": [{"Company": "Imported Co", "Email": "imported@example.com"}]}, status=200)
+        self.assertEqual(imported["created"], 1)
+        profit = self.ok("GET", f"/work/profitability?year={year}")
+        self.assertIn("customers", profit)
+        work = self.ok("GET", f"/work/customers/{customer['id']}?year={year}")
+        self.assertEqual(work["customer_id"], customer["id"])
+        sales = self.ok("GET", f"/tax/sales?year={year}")
+        self.assertEqual(sales["year"], year)
+
 
 if __name__ == "__main__":
     unittest.main()

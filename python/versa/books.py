@@ -17,6 +17,7 @@ from . import (
     journal,
     pdf,
     reports,
+    settings,
     tax,
     vendors,
     work,
@@ -375,3 +376,88 @@ class Books:
         result = backup.restore_books(self.path, file_path)
         self.reopen(check_same_thread=False)
         return result
+
+    def dashboard(self, year=None) -> dict:
+        return reports.dashboard(self.conn, year)
+
+    def profit_and_loss(self, year=None) -> dict:
+        return reports.profit_and_loss(self.conn, year)
+
+    def balance_sheet(self, as_of: str = "") -> dict:
+        return reports.balance_sheet(self.conn, as_of)
+
+    def cash_flow_simple(self, year=None) -> dict:
+        return reports.cash_flow_simple(self.conn, year)
+
+    def list_audit_events(self, limit: int = 100) -> list:
+        return reports.list_audit_events(self.conn, limit)
+
+    def next_customer_account_number(self) -> str:
+        return customers.next_customer_account_number(self.conn)
+
+    def crm_summary(self, year=None) -> dict:
+        return crm.crm_summary(self.conn, year)
+
+    def match_customer(self, payload: dict | None = None) -> dict | None:
+        payload = payload or {}
+        return crm.match_customer(
+            self.conn,
+            payload.get("external_crm_id") or "",
+            payload.get("email") or "",
+            payload.get("name") or "",
+        )
+
+    def find_duplicate_customers(self) -> list:
+        return crm.find_duplicate_customers(self.conn)
+
+    def import_customers(self, rows: list) -> dict:
+        return crm.import_customers(self.conn, rows)
+
+    def customer_work(self, customer_id: int, year=None) -> dict:
+        return work.customer_work(self.conn, customer_id, year)
+
+    def update_entity_profile(self, payload: dict) -> dict:
+        company.update_company_profile(self.conn, payload)
+        tax.sync_compliance_calendar(self.conn, payload.get("tax_year"))
+        return tax.get_tax_accounting(self.conn, payload.get("tax_year"))
+
+    def sales_tax_summary(self, year=None) -> dict:
+        return tax.sales_tax_summary(self.conn, year)
+
+    def franchise_preview(self, revenue=0, cogs=0, compensation=0) -> dict:
+        return tax.franchise_calculator(revenue, cogs, compensation)
+
+    def list_linked_databases(self) -> list:
+        return settings.list_linked_databases(self.conn)
+
+    def linked_database_row(self, link_id: int):
+        return settings.linked_database_row(self.conn, link_id)
+
+    def link_database(self, payload: dict) -> dict:
+        return settings.link_database(self.conn, self.path, payload)
+
+    def mark_linked_connection(self, link_id: int, payload: dict) -> dict:
+        return settings.mark_linked_connection(self.conn, self.path, link_id, payload)
+
+    def unlink_database(self, link_id: int) -> dict:
+        return settings.unlink_database(self.conn, link_id)
+
+    def backup_linked_database(self, link_id: int) -> dict:
+        self.conn.commit()
+        return settings.backup_linked_database(self.conn, self.path, link_id)
+
+    def backup_all_linked_databases(self) -> list:
+        self.conn.commit()
+        return settings.backup_all_linked_databases(self.conn, self.path)
+
+    def set_remote_meta(self, payload: dict) -> dict:
+        return settings.set_remote_meta(self.conn, payload)
+
+    def set_azure_settings(self, payload: dict) -> dict:
+        return settings.set_azure_settings(self.conn, payload)
+
+    def set_personal_backup(self, payload: dict) -> dict:
+        return settings.set_personal_backup(self.conn, payload)
+
+    def record_backup_result(self, payload: dict) -> dict:
+        return settings.record_backup_result(self.conn, payload)

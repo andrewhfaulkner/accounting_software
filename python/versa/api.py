@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import ssl
 import threading
@@ -169,6 +170,10 @@ class LedgerApi:
                 kwargs["customer_id"] = _int_id(query["customer_id"])
             if query.get("deal_id"):
                 kwargs["deal_id"] = _int_id(query["deal_id"])
+            if query.get("open_only", "") in ("1", "true", "True"):
+                kwargs["open_only"] = True
+            if query.get("task_only", "") in ("1", "true", "True"):
+                kwargs["task_only"] = True
             return 200, self.call(self.books.list_activities, **kwargs)
         if method == "POST" and path == "/notes":
             payload = dict(body or {})
@@ -250,6 +255,10 @@ class LedgerApi:
         if method == "GET" and path == "/accounts":
             active_only = query.get("active_only", "1") not in ("0", "false", "False")
             return 200, self.call(self.books.list_accounts, active_only)
+
+        extra_desktop = self._dispatch_desktop_client(method, path, query, body)
+        if extra_desktop is not None:
+            return extra_desktop
         if method == "POST" and path == "/accounts":
             return 201, self.call(self.books.create_account, body or {})
 
@@ -535,6 +544,91 @@ class LedgerApi:
 
         return None
 
+    def _dispatch_desktop_client(
+        self, method: str, path: str, query: dict[str, str], body: Optional[dict]
+    ) -> Optional[tuple[int, Any]]:
+        if method == "GET" and path == "/dashboard":
+            year = int(query["year"]) if query.get("year") else None
+            return 200, self.call(self.books.dashboard, year)
+        if method == "GET" and path == "/reports/pl":
+            year = int(query["year"]) if query.get("year") else None
+            return 200, self.call(self.books.profit_and_loss, year)
+        if method == "GET" and path == "/reports/bs":
+            return 200, self.call(self.books.balance_sheet, query.get("as_of", ""))
+        if method == "GET" and path == "/reports/cf":
+            year = int(query["year"]) if query.get("year") else None
+            return 200, self.call(self.books.cash_flow_simple, year)
+        if method == "GET" and path == "/audit":
+            limit = int(query["limit"]) if query.get("limit") else 100
+            return 200, self.call(self.books.list_audit_events, limit)
+        if method == "GET" and path == "/customers/next-account":
+            return 200, {"account_number": self.call(self.books.next_customer_account_number)}
+        if method == "GET" and path == "/crm/stages":
+            from .crm import DEAL_STAGES
+
+            return 200, DEAL_STAGES
+        if method == "GET" and path == "/crm/summary":
+            year = int(query["year"]) if query.get("year") else None
+            return 200, self.call(self.books.crm_summary, year)
+        if method == "POST" and path == "/crm/match":
+            return 200, self.call(self.books.match_customer, body or {})
+        if method == "GET" and path == "/crm/duplicates":
+            return 200, self.call(self.books.find_duplicate_customers)
+        if method == "POST" and path == "/crm/import":
+            payload = body or {}
+            rows = payload.get("rows")
+            if not isinstance(rows, list):
+                raise ApiError(400, "Import rows are required")
+            return 200, self.call(self.books.import_customers, rows)
+        work_customer = re.fullmatch(r"/work/customers/(\d+)", path)
+        if method == "GET" and work_customer:
+            year = int(query["year"]) if query.get("year") else None
+            return 200, self.call(self.books.customer_work, _int_id(work_customer.group(1)), year)
+        if method == "PUT" and path == "/tax/profile":
+            return 200, self.call(self.books.update_entity_profile, body or {})
+        if method == "GET" and path == "/tax/sales":
+            year = int(query["year"]) if query.get("year") else None
+            return 200, self.call(self.books.sales_tax_summary, year)
+        if method == "POST" and path == "/tax/preview":
+            payload = body or {}
+            return 200, self.call(
+                self.books.franchise_preview,
+                payload.get("revenue") or 0,
+                payload.get("cogs") or 0,
+                payload.get("compensation") or 0,
+            )
+        if method == "GET" and path == "/settings/links":
+            return 200, self.call(self.books.list_linked_databases)
+        if method == "POST" and path == "/settings/links":
+            return 201, self.call(self.books.link_database, body or {})
+        if method == "POST" and path == "/settings/links/backup-all":
+            return 200, self.call(self.books.backup_all_linked_databases)
+        link_backup = re.fullmatch(r"/settings/links/(\d+)/backup", path)
+        if method == "POST" and link_backup:
+            return 200, self.call(self.books.backup_linked_database, _int_id(link_backup.group(1)))
+        link_mark = re.fullmatch(r"/settings/links/(\d+)/connection", path)
+        if method == "POST" and link_mark:
+            return 200, self.call(self.books.mark_linked_connection, _int_id(link_mark.group(1)), body or {})
+        link_match = re.fullmatch(r"/settings/links/(\d+)", path)
+        if link_match:
+            link_id = _int_id(link_match.group(1))
+            if method == "GET":
+                found = self.call(self.books.linked_database_row, link_id)
+                if not found:
+                    raise ApiError(404, "Linked database not found")
+                return 200, found
+            if method == "DELETE":
+                return 200, self.call(self.books.unlink_database, link_id)
+        if method == "PUT" and path == "/settings/backup/remote":
+            return 200, self.call(self.books.set_remote_meta, body or {})
+        if method == "PUT" and path == "/settings/backup/azure":
+            return 200, self.call(self.books.set_azure_settings, body or {})
+        if method == "PUT" and path == "/settings/backup/personal":
+            return 200, self.call(self.books.set_personal_backup, body or {})
+        if method == "POST" and path == "/settings/backup/record":
+            return 200, self.call(self.books.record_backup_result, body or {})
+        return None
+
     def _require_customer(self, customer_id: int) -> dict:
         found = self.call(self.books.get_customer, customer_id)
         if not found:
@@ -595,12 +689,26 @@ def _make_handler(api: LedgerApi):
                 body = _read_body(self) if method in ("POST", "PUT") else None
                 status, payload = api.dispatch(method, path, _query(parsed), body)
                 self._send(status, payload)
+                self._access_log(method, path, status)
             except ApiError as exc:
                 self._send(exc.status, {"error": exc.message})
+                self._access_log(method, path, exc.status)
             except ValueError as exc:
                 self._send(400, {"error": str(exc)})
+                self._access_log(method, path, 400)
             except Exception as exc:
                 self._send(500, {"error": str(exc)})
+                self._access_log(method, path, 500)
+
+        def _access_log(self, method: str, path: str, status: int) -> None:
+            log_path = os.environ.get("VERSA_API_ACCESS_LOG") or ""
+            if not log_path:
+                return
+            try:
+                with open(log_path, "a", encoding="utf-8") as handle:
+                    handle.write(f"{method} {path} {status}\n")
+            except OSError:
+                return
 
         def _send(self, status: int, payload: Any) -> None:
             data = _json_bytes(payload)
@@ -629,11 +737,13 @@ def main() -> None:
         directory = args.cert_dir or default_cert_dir()
         cert, key = generate_localhost_cert(directory)
     api = LedgerApi(args.books, host=args.host, port=args.port)
-    print(f"Versa API https://{args.host}:{args.port}", flush=True)
-    print(f"Books {args.books}", flush=True)
-    print(f"Certificate {cert}", flush=True)
     try:
-        api.serve(cert, key, background=False)
+        api.serve(cert, key, background=True)
+        print(f"Versa API https://{args.host}:{api.port}", flush=True)
+        print(f"Books {args.books}", flush=True)
+        print(f"Certificate {cert}", flush=True)
+        if api.thread is not None:
+            api.thread.join()
     except KeyboardInterrupt:
         pass
     finally:

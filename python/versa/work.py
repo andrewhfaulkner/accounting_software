@@ -1123,12 +1123,71 @@ def economics(conn: sqlite3.Connection, customer_id: Any = "", engagement_id: An
     }
 
 
+def customer_work(conn: sqlite3.Connection, customer_id: Any, year: Any = None) -> dict:
+    customer = _require_customer(conn, customer_id)
+    y = int(year or today()[:4])
+    engagements = list_engagements(conn, customer_id=customer["id"])
+    month = today()[:7]
+    month_time = [
+        entry
+        for entry in list_time(conn, customer_id=customer["id"])
+        if not entry.get("running") and str(entry.get("work_date") or "")[:7] == month
+    ]
+    billable_hours = money(sum(float(entry.get("hours") or 0) for entry in month_time if entry.get("billable")))
+    other_hours = money(sum(float(entry.get("hours") or 0) for entry in month_time if not entry.get("billable")))
+    economics_row = economics(conn, customer_id=customer["id"], year=y)
+    alerts = [
+        {
+            "engagement_id": engagement["id"],
+            "name": engagement["name"],
+            "alert": engagement.get("alert"),
+            "consumed_percent": engagement.get("consumed_percent"),
+        }
+        for engagement in engagements
+        if engagement.get("alert")
+    ]
+    return {
+        "customer_id": customer["id"],
+        "customer_name": customer["name"],
+        "year": y,
+        "engagements": engagements,
+        "alerts": alerts,
+        "time": {
+            "period": month,
+            "hours": money(billable_hours + other_hours),
+            "billable_hours": billable_hours,
+            "nonbillable_hours": other_hours,
+            "unbilled": economics_row.get("unbilled"),
+            "recent": list_time(conn, customer_id=customer["id"])[:8],
+        },
+        "financials": {
+            "invoiced_ytd": economics_row.get("invoiced"),
+            "paid": economics_row.get("paid"),
+            "outstanding": economics_row.get("outstanding"),
+            "revenue": economics_row.get("billed_revenue"),
+            "labor_cost": economics_row.get("labor_cost"),
+            "passthrough_cost": economics_row.get("passthrough_cost"),
+            "estimated_margin": economics_row.get("estimated_margin"),
+            "deferred": money(sum(float(engagement.get("deferred_balance") or 0) for engagement in engagements)),
+        },
+    }
+
+
 def profitability(conn: sqlite3.Connection, year: Any = None) -> dict:
     y = int(year or today()[:4])
     rows = []
     for engagement in list_engagements(conn):
         rows.append({**engagement, "economics": economics(conn, engagement_id=engagement["id"], year=y)})
-    return {"year": y, "engagements": rows}
+    by_customer: dict[Any, dict] = {}
+    for engagement in rows:
+        customer_id = engagement.get("customer_id")
+        if customer_id not in by_customer:
+            by_customer[customer_id] = {
+                "customer_id": customer_id,
+                "customer_name": engagement.get("customer_name"),
+                "economics": economics(conn, customer_id=customer_id, year=y),
+            }
+    return {"year": y, "customers": list(by_customer.values()), "engagements": rows}
 
 
 def ensure_from_won_source(conn: sqlite3.Connection, source: dict) -> Optional[dict]:

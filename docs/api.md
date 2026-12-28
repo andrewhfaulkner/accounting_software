@@ -2,7 +2,7 @@
 
 The Python core is behind HTTPS on localhost. Reads and writes go through SQLAlchemy models for the current books schema. The models work on local SQLite now. The same models can target Postgres later; a personal server and the cloud differ only by host. This release does not add Postgres hosting, sign-in, or a desktop/cloud switch.
 
-The desktop Electron app still reads and writes SQLite directly. It does not call this API. The portable does not need Python. Do not open the same books file from the desktop and the API at the same time. Give the API a copy, or use one writer at a time.
+The desktop Electron app starts this API on localhost when it opens and stops it when it quits. The desktop reads and writes the books through the API. The API is the only writer of the SQLite books file. The Windows portable does not ship Python yet, so `npm start` is the path that can start the API today.
 
 The API opens the same SQLite schema, copies the file before migrate, and sends every read and write through `python/versa`.
 
@@ -188,7 +188,7 @@ Account number is the customer key. `customers.id` stays the row id.
 | POST | `/backup` | Write a timestamped SQLite snapshot |
 | POST | `/restore` | Restore from a backup path. Writes a safety copy first |
 
-Invoice PDFs, Excel export, and contract PDFs return JSON with `base64`. Restore takes `{"path":"..."}` of a local SQLite backup. Close the desktop app before the API opens that same books file.
+Invoice PDFs, Excel export, and contract PDFs return JSON with `base64`. Restore takes `{"path":"..."}` of a local SQLite backup. The desktop starts this API itself; do not open a second writer on the same books file.
 
 ## Prove
 
