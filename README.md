@@ -50,6 +50,8 @@ The ledger rules are in `docs/books-contract.md`. The write inventory and keys t
 
 The Python core in `python/versa` ports those ledger, CRM, and invoice rules to the same SQLite schema. The desktop portable does not run Python. Prove the core with `cd python && python3 -m unittest discover -s tests -v`.
 
+A localhost HTTPS API can serve that core with `cd python && python3 -m versa.api /path/to/ledger-local.sqlite`. The desktop app still writes SQLite directly. How to start and call the API is in `docs/api.md`.
+
 ## Personal backup box
 
 A tiny receiver stores backup snapshots. It is not a live ledger server.

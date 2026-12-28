@@ -16,9 +16,9 @@ class Books:
         self.conn = conn
 
     @classmethod
-    def open(cls, path: str) -> "Books":
+    def open(cls, path: str, *, check_same_thread: bool = True) -> "Books":
         migrate(path)
-        return cls(path, connect(path))
+        return cls(path, connect(path, check_same_thread=check_same_thread))
 
     def close(self) -> None:
         self.conn.close()
@@ -83,11 +83,30 @@ class Books:
     def create_account(self, payload: dict) -> dict:
         return accounts.create_account(self.conn, payload)
 
+    def list_expenses(self, search: str = "", account_id: Any = "") -> list[dict]:
+        return expenses.list_expenses(self.conn, search, account_id)
+
+    def get_expense(self, expense_id: int) -> Optional[dict]:
+        return expenses.get_expense(self.conn, expense_id)
+
     def create_expense(self, payload: dict) -> dict:
         return expenses.create_expense(self.conn, payload)
 
     def update_expense(self, expense_id: int, payload: dict) -> dict:
         return expenses.update_expense(self.conn, expense_id, payload)
+
+    def delete_expense(self, expense_id: int) -> dict:
+        return expenses.delete_expense(self.conn, expense_id)
+
+    def get_journal_entry(self, entry_id: int) -> Optional[dict]:
+        return journal.get_journal_entry(self.conn, entry_id)
+
+    def update_account(self, account_id: int, payload: dict) -> dict:
+        return accounts.update_account(self.conn, account_id, payload)
+
+    def pay_invoice(self, invoice_id: int) -> dict:
+        """Mark a sent invoice paid. Status-only; posted lines stay locked."""
+        return invoices.update_invoice(self.conn, invoice_id, {"status": "paid"})
 
     def create_vendor(self, payload: dict) -> dict:
         return vendors.create_vendor(self.conn, payload)
@@ -106,6 +125,15 @@ class Books:
 
     def list_activities(self, **kwargs: Any) -> list[dict]:
         return crm.list_activities(self.conn, **kwargs)
+
+    def update_activity(self, activity_id: int, payload: dict) -> dict:
+        return crm.update_activity(self.conn, activity_id, payload)
+
+    def complete_activity(self, activity_id: int) -> dict:
+        return crm.complete_activity(self.conn, activity_id)
+
+    def delete_activity(self, activity_id: int) -> dict:
+        return crm.delete_activity(self.conn, activity_id)
 
     def create_quote(self, payload: dict) -> dict:
         return crm.create_quote(self.conn, payload)
