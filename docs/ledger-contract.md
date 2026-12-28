@@ -103,7 +103,7 @@ Opening a customer or a blank-number row can also write `account_number`. Tax wo
 
 The Python core uses this same SQLite schema. Numbered migrations copy the database file before each migrate. The desktop starts the Python API and sends books reads and writes through it.
 
-Phase 1 proves customer count, open invoices, trial balance, unique account numbers, notes kept on a new customer, posted invoice lines locked, paid as status-only, and balanced journals. Client-work retainers, contracts, PDF freeze, tax calendar writes, and backup settings stay on the desktop path until a later phase. Invoice posting still honors `suppress_journal` and `defer_on_post` so those rows stay consistent if a copied books file already has them.
+Phase 1 proves customer count, open invoices, trial balance, unique account numbers, notes kept on a new customer, posted invoice lines locked, paid as status-only, and balanced journals. Invoice posting still honors `suppress_journal` and `defer_on_post` so those rows stay consistent if a copied books file already has them.
 
 ## What Phase 2 puts behind HTTPS
 

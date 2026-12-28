@@ -50,7 +50,7 @@ The ledger rules are in `docs/books-contract.md`. The write inventory and keys t
 
 The Python core in `python/versa` ports those ledger, CRM, and invoice rules to the same SQLite schema. SQLAlchemy models map that schema. `npm start` starts the localhost HTTPS API and points the desktop at it. The Windows portable does not ship Python yet. Prove the core with `cd python && python3 -m pip install -r requirements.txt && python3 -m unittest discover -s tests -v`.
 
-A localhost HTTPS API can also be started by hand with `cd python && python3 -m versa.api /path/to/ledger-local.sqlite`. How to call the API is in `docs/api.md`. The API is the only writer of the books file while the desktop is open.
+A localhost HTTPS API can also be started by hand with `cd python && python3 -m versa.api /path/to/ledger-local.sqlite`. How to call the API is in `docs/api.md`. The API is the only writer of the books file.
 
 ## Personal backup box
 
