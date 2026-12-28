@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .books import Books
 from .tls import LOOPBACK_HOSTS, default_cert_dir, generate_localhost_cert
 
-MAX_BODY = 2_000_000
+MAX_BODY = 8_000_000
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8443
 
@@ -92,7 +92,13 @@ class LedgerApi:
 
     def dispatch(self, method: str, path: str, query: dict[str, str], body: Optional[dict]) -> tuple[int, Any]:
         if method == "GET" and path == "/health":
-            return 200, {"ok": True, "https": True, "books": self.books_path}
+            return 200, {
+                "ok": True,
+                "https": True,
+                "books": self.books_path,
+                "store": "sqlalchemy",
+                "dialect": "sqlite",
+            }
 
         if method == "GET" and path == "/reports":
             year = int(query["year"]) if query.get("year") else None
@@ -251,7 +257,283 @@ class LedgerApi:
         if method == "PUT" and account_match:
             return 200, self.call(self.books.update_account, _int_id(account_match.group(1)), body or {})
 
+        extra = self._dispatch_desktop(method, path, query, body)
+        if extra is not None:
+            return extra
+
         raise ApiError(404, "Not found")
+
+    def _dispatch_desktop(
+        self, method: str, path: str, query: dict[str, str], body: Optional[dict]
+    ) -> Optional[tuple[int, Any]]:
+        if method == "GET" and path == "/vendors":
+            return 200, self.call(self.books.list_vendors, query.get("search", ""))
+        if method == "POST" and path == "/vendors":
+            return 201, self.call(self.books.create_vendor, body or {})
+        if method == "GET" and path == "/vendors/1099":
+            year = int(query["year"]) if query.get("year") else None
+            return 200, self.call(self.books.vendor_pay_totals, year)
+        vendor_match = re.fullmatch(r"/vendors/(\d+)", path)
+        if vendor_match:
+            vendor_id = _int_id(vendor_match.group(1))
+            if method == "GET":
+                found = self.call(self.books.get_vendor, vendor_id)
+                if not found:
+                    raise ApiError(404, "Vendor not found")
+                return 200, found
+            if method == "PUT":
+                return 200, self.call(self.books.update_vendor, vendor_id, body or {})
+            if method == "DELETE":
+                found = self.call(self.books.get_vendor, vendor_id)
+                if not found:
+                    raise ApiError(404, "Vendor not found")
+                return 200, self.call(self.books.delete_vendor, vendor_id)
+
+        if method == "GET" and path == "/products":
+            active_only = query.get("active_only", "") in ("1", "true", "True")
+            return 200, self.call(self.books.list_products, query.get("search", ""), active_only)
+        if method == "POST" and path == "/products":
+            return 201, self.call(self.books.create_product, body or {})
+        product_match = re.fullmatch(r"/products/(\d+)", path)
+        if product_match:
+            product_id = _int_id(product_match.group(1))
+            if method == "GET":
+                found = self.call(self.books.get_product, product_id)
+                if not found:
+                    raise ApiError(404, "Product not found")
+                return 200, found
+            if method == "PUT":
+                return 200, self.call(self.books.update_product, product_id, body or {})
+            if method == "DELETE":
+                found = self.call(self.books.get_product, product_id)
+                if not found:
+                    raise ApiError(404, "Product not found")
+                return 200, self.call(self.books.delete_product, product_id)
+
+        if method == "GET" and path == "/deals":
+            return 200, self.call(
+                self.books.list_deals, query.get("search", ""), query.get("stage", ""), query.get("customer_id", "")
+            )
+        if method == "POST" and path == "/deals":
+            return 201, self.call(self.books.create_deal, body or {})
+        deal_convert = re.fullmatch(r"/deals/(\d+)/convert", path)
+        if method == "POST" and deal_convert:
+            return 200, self.call(self.books.convert_deal_to_invoice, _int_id(deal_convert.group(1)))
+        deal_match = re.fullmatch(r"/deals/(\d+)", path)
+        if deal_match:
+            deal_id = _int_id(deal_match.group(1))
+            if method == "GET":
+                found = self.call(self.books.get_deal, deal_id)
+                if not found:
+                    raise ApiError(404, "Deal not found")
+                return 200, found
+            if method == "PUT":
+                return 200, self.call(self.books.update_deal, deal_id, body or {})
+            if method == "DELETE":
+                found = self.call(self.books.get_deal, deal_id)
+                if not found:
+                    raise ApiError(404, "Deal not found")
+                return 200, self.call(self.books.delete_deal, deal_id)
+
+        if method == "GET" and path == "/quotes":
+            return 200, self.call(self.books.list_quotes, query.get("deal_id", ""), query.get("customer_id", ""))
+        if method == "POST" and path == "/quotes":
+            return 201, self.call(self.books.create_quote, body or {})
+        quote_accept = re.fullmatch(r"/quotes/(\d+)/accept", path)
+        if method == "POST" and quote_accept:
+            return 200, self.call(self.books.accept_quote, _int_id(quote_accept.group(1)))
+        quote_decline = re.fullmatch(r"/quotes/(\d+)/decline", path)
+        if method == "POST" and quote_decline:
+            return 200, self.call(self.books.decline_quote, _int_id(quote_decline.group(1)))
+        quote_match = re.fullmatch(r"/quotes/(\d+)", path)
+        if quote_match:
+            quote_id = _int_id(quote_match.group(1))
+            if method == "GET":
+                found = self.call(self.books.get_quote, quote_id)
+                if not found:
+                    raise ApiError(404, "Quote not found")
+                return 200, found
+            if method == "PUT":
+                return 200, self.call(self.books.update_quote, quote_id, body or {})
+
+        if method == "GET" and path == "/work-logs":
+            return 200, self.call(self.books.list_work_logs, query.get("customer_id", ""))
+        if method == "POST" and path == "/work-logs":
+            return 201, self.call(self.books.create_work_log, body or {})
+        work_log_match = re.fullmatch(r"/work-logs/(\d+)", path)
+        if method == "DELETE" and work_log_match:
+            return 200, self.call(self.books.delete_work_log, _int_id(work_log_match.group(1)))
+
+        if method == "GET" and path == "/work/members":
+            return 200, self.call(self.books.list_members, query.get("active_only", "") in ("1", "true", "True"))
+        if method == "POST" and path == "/work/members":
+            return 201, self.call(self.books.create_member, body or {})
+        member_match = re.fullmatch(r"/work/members/(\d+)", path)
+        if member_match:
+            member_id = _int_id(member_match.group(1))
+            if method == "GET":
+                found = self.call(self.books.get_member, member_id)
+                if not found:
+                    raise ApiError(404, "Team member not found")
+                return 200, found
+            if method == "PUT":
+                return 200, self.call(self.books.update_member, member_id, body or {})
+            if method == "DELETE":
+                return 200, self.call(self.books.delete_member, member_id)
+
+        if method == "GET" and path == "/work/engagements":
+            return 200, self.call(
+                self.books.list_engagements,
+                search=query.get("search", ""),
+                customer_id=query.get("customer_id", ""),
+                status=query.get("status", ""),
+                engagement_type=query.get("engagement_type", ""),
+            )
+        if method == "POST" and path == "/work/engagements":
+            return 201, self.call(self.books.create_engagement, body or {})
+        engagement_match = re.fullmatch(r"/work/engagements/(\d+)", path)
+        if engagement_match:
+            engagement_id = _int_id(engagement_match.group(1))
+            if method == "GET":
+                found = self.call(self.books.get_engagement, engagement_id)
+                if not found:
+                    raise ApiError(404, "Engagement not found")
+                return 200, found
+            if method == "PUT":
+                return 200, self.call(self.books.update_engagement, engagement_id, body or {})
+            if method == "DELETE":
+                return 200, self.call(self.books.delete_engagement, engagement_id)
+
+        if method == "GET" and path == "/work/tasks":
+            return 200, self.call(
+                self.books.list_tasks,
+                engagement_id=query.get("engagement_id", ""),
+                customer_id=query.get("customer_id", ""),
+            )
+        if method == "POST" and path == "/work/tasks":
+            return 201, self.call(self.books.create_task, body or {})
+        task_match = re.fullmatch(r"/work/tasks/(\d+)", path)
+        if task_match:
+            task_id = _int_id(task_match.group(1))
+            if method == "PUT":
+                return 200, self.call(self.books.update_task, task_id, body or {})
+            if method == "DELETE":
+                return 200, self.call(self.books.delete_task, task_id)
+
+        if method == "GET" and path == "/work/time":
+            return 200, self.call(
+                self.books.list_time,
+                customer_id=query.get("customer_id", ""),
+                engagement_id=query.get("engagement_id", ""),
+                status=query.get("status", ""),
+                search=query.get("search", ""),
+                unbilled=query.get("unbilled", "") in ("1", "true", "True"),
+            )
+        if method == "POST" and path == "/work/time":
+            return 201, self.call(self.books.create_time, body or {})
+        if method == "POST" and path == "/work/time/approve":
+            return 200, self.call(self.books.approve_time, body or {})
+        if method == "POST" and path == "/work/time/start":
+            return 201, self.call(self.books.start_timer, body or {})
+        if method == "GET" and path == "/work/time/running":
+            return 200, self.call(self.books.running_timer)
+        time_stop = re.fullmatch(r"/work/time/(\d+)/stop", path)
+        if method == "POST" and time_stop:
+            return 200, self.call(self.books.stop_timer, _int_id(time_stop.group(1)))
+        time_match = re.fullmatch(r"/work/time/(\d+)", path)
+        if time_match:
+            time_id = _int_id(time_match.group(1))
+            if method == "PUT":
+                return 200, self.call(self.books.update_time, time_id, body or {})
+            if method == "DELETE":
+                return 200, self.call(self.books.delete_time, time_id)
+
+        if method == "POST" and path == "/work/retainers/receipts":
+            return 201, self.call(self.books.record_retainer_receipt, body or {})
+        if method == "POST" and path == "/work/retainers/recognitions":
+            return 201, self.call(self.books.recognize_retainer, body or {})
+        if method == "POST" and path == "/work/passthrough":
+            return 201, self.call(self.books.record_pass_through, body or {})
+        if method == "POST" and path == "/work/invoices":
+            return 201, self.call(self.books.draft_work_invoice, body or {})
+        if method == "GET" and path == "/work/profitability":
+            year = int(query["year"]) if query.get("year") else None
+            return 200, self.call(self.books.work_profitability, year)
+
+        if method == "GET" and path == "/contracts":
+            return 200, self.call(
+                self.books.list_contracts,
+                customer_id=query.get("customer_id", ""),
+                deal_id=query.get("deal_id", ""),
+            )
+        if method == "POST" and path == "/contracts":
+            return 201, self.call(self.books.create_contract, body or {})
+        if method == "GET" and path == "/contracts/reminders":
+            return 200, self.call(self.books.list_contract_reminders)
+        reminder_match = re.fullmatch(r"/contracts/reminders/(\d+)/dismiss", path)
+        if method == "POST" and reminder_match:
+            return 200, self.call(self.books.dismiss_contract_reminder, _int_id(reminder_match.group(1)))
+        contract_status = re.fullmatch(r"/contracts/(\d+)/status", path)
+        if method == "POST" and contract_status:
+            payload = body or {}
+            return 200, self.call(
+                self.books.set_contract_status, _int_id(contract_status.group(1)), payload.get("status") or ""
+            )
+        contract_pdf = re.fullmatch(r"/contracts/(\d+)/pdf", path)
+        if method == "GET" and contract_pdf:
+            return 200, self.call(self.books.contract_summary_pdf, _int_id(contract_pdf.group(1)))
+        contract_match = re.fullmatch(r"/contracts/(\d+)", path)
+        if contract_match:
+            contract_id = _int_id(contract_match.group(1))
+            if method == "GET":
+                found = self.call(self.books.get_contract, contract_id)
+                if not found:
+                    raise ApiError(404, "Contract not found")
+                return 200, found
+            if method == "PUT":
+                return 200, self.call(self.books.update_contract, contract_id, body or {})
+            if method == "DELETE":
+                return 200, self.call(self.books.delete_contract, contract_id)
+
+        invoice_pdf = re.fullmatch(r"/invoices/(\d+)/pdf", path)
+        if method == "GET" and invoice_pdf:
+            return 200, self.call(self.books.invoice_pdf, _int_id(invoice_pdf.group(1)))
+
+        if method == "GET" and path == "/company":
+            return 200, self.call(self.books.get_company_profile)
+        if method == "PUT" and path == "/company":
+            return 200, self.call(self.books.update_company_profile, body or {})
+        if method == "PUT" and path == "/company/logo":
+            return 200, self.call(self.books.set_company_logo, body or {})
+        if method == "DELETE" and path == "/company/logo":
+            return 200, self.call(self.books.clear_company_logo)
+
+        if method == "GET" and path == "/tax":
+            year = int(query["year"]) if query.get("year") else None
+            return 200, self.call(self.books.get_tax_accounting, year)
+        tax_item = re.fullmatch(r"/tax/compliance/(\d+)", path)
+        if method == "PUT" and tax_item:
+            payload = body or {}
+            return 200, self.call(self.books.update_compliance_item, _int_id(tax_item.group(1)), payload.get("status") or "")
+
+        if method == "GET" and path == "/export/excel":
+            return 200, self.call(self.books.export_excel)
+
+        if method == "GET" and path == "/backup":
+            from .backup import backup_state
+
+            return 200, self.call(backup_state, self.books.conn)
+        if method == "POST" and path == "/backup":
+            payload = body or {}
+            return 200, self.call(self.books.backup_now, payload.get("dest_dir") or "")
+        if method == "POST" and path == "/restore":
+            payload = body or {}
+            path_value = payload.get("path") or ""
+            if not path_value:
+                raise ApiError(400, "Backup path is required")
+            return 200, self.call(self.books.restore_from, path_value)
+
+        return None
 
     def _require_customer(self, customer_id: int) -> dict:
         found = self.call(self.books.get_customer, customer_id)

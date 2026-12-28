@@ -1,15 +1,18 @@
 # Versa localhost HTTPS API
 
-Phase 2 puts the Python core behind HTTPS on localhost. The desktop Electron app still reads and writes SQLite directly. It does not call this API. The portable does not need Python.
+The Python core is behind HTTPS on localhost. Reads and writes go through SQLAlchemy models for the current books schema. The models work on local SQLite now. The same models can target Postgres later; a personal server and the cloud differ only by host. This release does not add Postgres hosting, sign-in, or a desktop/cloud switch.
+
+The desktop Electron app still reads and writes SQLite directly. It does not call this API. The portable does not need Python. Do not open the same books file from the desktop and the API at the same time. Give the API a copy, or use one writer at a time.
 
 The API opens the same SQLite schema, copies the file before migrate, and sends every read and write through `python/versa`.
 
 ## Start
 
-Python 3 and OpenSSL are required. From the project folder:
+Python 3, OpenSSL, and the packages in `python/requirements.txt` are required. From the project folder:
 
 ```bash
 cd python
+python3 -m pip install -r requirements.txt
 python3 -m versa.api /path/to/ledger-local.sqlite
 ```
 
@@ -71,9 +74,48 @@ curl -k https://127.0.0.1:8443/accounts
 curl -k -X POST https://127.0.0.1:8443/journals \
   -H 'Content-Type: application/json' \
   -d '{"memo":"Owner cash in","lines":[{"account_id":CASH_ID,"debit":25,"credit":0},{"account_id":REVENUE_ID,"debit":0,"credit":25}]}'
+
+# Vendor, product, deal, quote
+curl -k -X POST https://127.0.0.1:8443/vendors \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Paper Co"}'
+curl -k -X POST https://127.0.0.1:8443/products \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Retainer plan","default_price":500}'
+curl -k -X POST https://127.0.0.1:8443/deals \
+  -H 'Content-Type: application/json' \
+  -d '{"customer_id":1,"name":"Website","estimated_value":500}'
+curl -k -X POST https://127.0.0.1:8443/quotes \
+  -H 'Content-Type: application/json' \
+  -d '{"customer_id":1,"items":[{"description":"Retainer plan","quantity":1,"unit_price":500}]}'
+
+# Work log, retainer advance, contract
+curl -k -X POST https://127.0.0.1:8443/work-logs \
+  -H 'Content-Type: application/json' \
+  -d '{"customer_id":1,"description":"Kickoff","hours":1.5}'
+curl -k -X POST https://127.0.0.1:8443/work/engagements \
+  -H 'Content-Type: application/json' \
+  -d '{"customer_id":1,"name":"Monthly retainer","engagement_type":"retainer","monthly_amount":500}'
+curl -k -X POST https://127.0.0.1:8443/work/retainers/receipts \
+  -H 'Content-Type: application/json' \
+  -d '{"customer_id":1,"engagement_id":1,"amount":500}'
+curl -k -X POST https://127.0.0.1:8443/contracts \
+  -H 'Content-Type: application/json' \
+  -d '{"customer_id":1,"type":"retainer","value":500}'
+
+# Invoice PDF, company profile, tax calendar, Excel, backup
+curl -k https://127.0.0.1:8443/invoices/1/pdf
+curl -k https://127.0.0.1:8443/company
+curl -k https://127.0.0.1:8443/tax
+curl -k https://127.0.0.1:8443/export/excel
+curl -k -X POST https://127.0.0.1:8443/backup \
+  -H 'Content-Type: application/json' \
+  -d '{"dest_dir":"/tmp"}'
 ```
 
 A rule the core refuses returns HTTP 400 and `{"error":"..."}`. A missing row returns 404.
+
+Account number is the customer key. `customers.id` stays the row id.
 
 ## Routes
 
@@ -93,16 +135,60 @@ A rule the core refuses returns HTTP 400 and `{"error":"..."}`. A missing row re
 | POST | `/invoices` | Create invoice |
 | GET PUT DELETE | `/invoices/{id}` | Read, update a draft, or delete |
 | POST | `/invoices/{id}/payments` | Mark sent invoice paid |
+| GET | `/invoices/{id}/pdf` | Invoice PDF. An issued PDF stays frozen as first written |
 | GET POST | `/expenses` | List or create expenses |
 | GET PUT DELETE | `/expenses/{id}` | Read, update links, or delete |
 | GET POST | `/journals` | List or post a balanced journal |
 | GET | `/journals/{id}` | One journal entry |
 | GET POST | `/accounts` | List or create chart accounts |
 | PUT | `/accounts/{id}` | Update a chart account |
+| GET POST | `/vendors` | List or create vendors |
+| GET | `/vendors/1099` | Vendor pay totals and 1099 watch |
+| GET PUT DELETE | `/vendors/{id}` | Read, update, or delete a vendor |
+| GET POST | `/products` | List or create products |
+| GET PUT DELETE | `/products/{id}` | Read, update, or delete a product |
+| GET POST | `/deals` | List or create deals |
+| GET PUT DELETE | `/deals/{id}` | Read, update, or delete a deal |
+| POST | `/deals/{id}/convert` | Won deal creates a draft invoice |
+| GET POST | `/quotes` | List or create quotes |
+| GET PUT | `/quotes/{id}` | Read or update a quote |
+| POST | `/quotes/{id}/accept` | Accept a quote and create a draft invoice |
+| POST | `/quotes/{id}/decline` | Decline a quote |
+| GET POST | `/work-logs` | List or create customer work logs |
+| DELETE | `/work-logs/{id}` | Delete a work log |
+| GET POST | `/work/members` | List or create team members |
+| GET PUT DELETE | `/work/members/{id}` | Read, update, or delete a team member |
+| GET POST | `/work/engagements` | List or create client-work engagements |
+| GET PUT DELETE | `/work/engagements/{id}` | Read, update, or delete an engagement |
+| GET POST | `/work/tasks` | List or create engagement tasks |
+| PUT DELETE | `/work/tasks/{id}` | Update or delete a task |
+| GET POST | `/work/time` | List or create time entries |
+| PUT DELETE | `/work/time/{id}` | Update or delete a time entry |
+| POST | `/work/time/approve` | Approve time |
+| POST | `/work/time/start` | Start a timer |
+| POST | `/work/time/{id}/stop` | Stop a timer |
+| GET | `/work/time/running` | Running timer |
+| POST | `/work/retainers/receipts` | Record a retainer advance. Cash debit, Deferred Revenue credit |
+| POST | `/work/retainers/recognitions` | Recognize a retainer. Deferred Revenue debit, income credit |
+| POST | `/work/passthrough` | Record a pass-through cost and post that expense journal |
+| POST | `/work/invoices` | Draft a work invoice from time, a retainer, a fixed amount, or pass-through costs |
+| GET | `/work/profitability` | Client-work profitability |
+| GET POST | `/contracts` | List or create contracts |
+| GET | `/contracts/reminders` | Open contract reminders |
+| POST | `/contracts/reminders/{id}/dismiss` | Dismiss a reminder |
+| GET PUT DELETE | `/contracts/{id}` | Read, update, or delete a contract |
+| POST | `/contracts/{id}/status` | Move a contract through its status rules |
+| GET | `/contracts/{id}/pdf` | Contract summary PDF |
+| GET PUT | `/company` | Read or update the company profile |
+| PUT DELETE | `/company/logo` | Set or clear the company logo |
+| GET | `/tax` | Tax calendar and worksheets for a year |
+| PUT | `/tax/compliance/{id}` | Set a compliance item to `open`, `done`, or `na` |
+| GET | `/export/excel` | Excel workbook as base64 |
+| GET | `/backup` | Backup state |
+| POST | `/backup` | Write a timestamped SQLite snapshot |
+| POST | `/restore` | Restore from a backup path. Writes a safety copy first |
 
-## Not on this API yet
-
-The desktop app still does these itself: vendors, products, deals, quotes, work logs, client-work retainers, contracts, invoice PDFs, company profile and logo, tax calendar, Excel export, backup, and restore. Those stay on the Electron SQLite path until a later phase.
+Invoice PDFs, Excel export, and contract PDFs return JSON with `base64`. Restore takes `{"path":"..."}` of a local SQLite backup. Close the desktop app before the API opens that same books file.
 
 ## Prove
 
@@ -110,3 +196,5 @@ The desktop app still does these itself: vendors, products, deals, quotes, work 
 cd python
 python3 -m unittest discover -s tests -v
 ```
+
+`tests/test_schema_proof.py` copies fixture books and checks that customer count, open invoices, and trial balance match the current file.

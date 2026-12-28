@@ -48,9 +48,9 @@ Authoritative tables: `clients`, `expenses`, `invoices`, `invoice_items`, `invoi
 
 The ledger rules are in `docs/books-contract.md`. The write inventory and keys that must stay identical are in `docs/ledger-contract.md`. Do not open that SQLite file over a network share.
 
-The Python core in `python/versa` ports those ledger, CRM, and invoice rules to the same SQLite schema. The desktop portable does not run Python. Prove the core with `cd python && python3 -m unittest discover -s tests -v`.
+The Python core in `python/versa` ports those ledger, CRM, and invoice rules to the same SQLite schema. SQLAlchemy models map that schema. The desktop portable does not run Python. Prove the core with `cd python && python3 -m pip install -r requirements.txt && python3 -m unittest discover -s tests -v`.
 
-A localhost HTTPS API can serve that core with `cd python && python3 -m versa.api /path/to/ledger-local.sqlite`. The desktop app still writes SQLite directly. How to start and call the API is in `docs/api.md`.
+A localhost HTTPS API can serve that core with `cd python && python3 -m versa.api /path/to/ledger-local.sqlite`. The desktop app still writes SQLite directly. Do not open the same books file from the desktop and the API at the same time. How to start and call the API is in `docs/api.md`.
 
 ## Personal backup box
 
