@@ -106,6 +106,120 @@ def balance_sheet(conn: sqlite3.Connection, as_of: str = "") -> dict:
     }
 
 
+def cash_flow_simple(conn: sqlite3.Connection, year: int | None = None) -> dict:
+    from .accounts import account_by_code
+
+    pl = profit_and_loss(conn, year)
+    cash = account_by_code(conn, "1000")
+    cash_bal = None
+    if cash:
+        cash_bal = next(
+            (
+                row
+                for row in account_balances(conn, f"{pl['year']}-01-01", f"{pl['year']}-12-31")
+                if row["id"] == cash["id"]
+            ),
+            None,
+        )
+    return {
+        "year": pl["year"],
+        "netIncome": pl["netIncome"],
+        "cashChange": money(cash_bal["debits"] - cash_bal["credits"]) if cash_bal else 0,
+        "note": "Simplified cash view from Cash account activity and net income (not a full SCF).",
+    }
+
+
+def list_audit_events(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
+    cap = min(int(limit or 100), 500)
+    return query_all(conn, "SELECT * FROM audit_events ORDER BY id DESC LIMIT ?", (cap,))
+
+
+def monthly_results(conn: sqlite3.Connection, year: int | None = None) -> list[dict]:
+    y = str(int(year or current_year()))
+    rows = query_all(
+        conn,
+        """SELECT substr(je.entry_date, 1, 7) AS ym, a.account_type AS account_type,
+                  COALESCE(SUM(jl.credit), 0) AS credits, COALESCE(SUM(jl.debit), 0) AS debits
+           FROM journal_lines jl
+           JOIN journal_entries je ON je.id = jl.entry_id
+           JOIN accounts a ON a.id = jl.account_id
+           WHERE je.deleted_at IS NULL
+             AND substr(je.entry_date, 1, 4) = ?
+             AND a.account_type IN ('income', 'expense', 'cogs')
+           GROUP BY ym, a.account_type""",
+        (y,),
+    )
+    cash_rows = query_all(
+        conn,
+        """SELECT substr(je.entry_date, 1, 7) AS ym,
+                  COALESCE(SUM(jl.debit), 0) AS debits, COALESCE(SUM(jl.credit), 0) AS credits
+           FROM journal_lines jl
+           JOIN journal_entries je ON je.id = jl.entry_id
+           JOIN accounts a ON a.id = jl.account_id
+           WHERE je.deleted_at IS NULL
+             AND substr(je.entry_date, 1, 4) = ?
+             AND a.code = '1000'
+           GROUP BY ym""",
+        (y,),
+    )
+    labels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    months = []
+    for index, label in enumerate(labels):
+        ym = f"{y}-{index + 1:02d}"
+        income = sum(
+            float(row.get("credits") or 0) - float(row.get("debits") or 0)
+            for row in rows
+            if row.get("ym") == ym and row.get("account_type") == "income"
+        )
+        expenses = sum(
+            float(row.get("debits") or 0) - float(row.get("credits") or 0)
+            for row in rows
+            if row.get("ym") == ym and row.get("account_type") in ("expense", "cogs")
+        )
+        cash = next((row for row in cash_rows if row.get("ym") == ym), None)
+        cash_in = float((cash or {}).get("debits") or 0)
+        cash_out = float((cash or {}).get("credits") or 0)
+        months.append(
+            {
+                "month": ym,
+                "label": label,
+                "income": money(income),
+                "expenses": money(expenses),
+                "net": money(income - expenses),
+                "cashIn": money(cash_in),
+                "cashOut": money(cash_out),
+                "cash": money(cash_in - cash_out),
+            }
+        )
+    return months
+
+
+def dashboard(conn: sqlite3.Connection, year: int | None = None) -> dict:
+    from .crm import crm_summary
+    from .invoices import list_invoices
+    from .tax import get_tax_accounting, sales_tax_summary
+
+    y = int(year or current_year())
+    pl = profit_and_loss(conn, y)
+    sales_tax = sales_tax_summary(conn, y)
+    open_invoices = list_invoices(conn, status="sent")
+    ar = money(sum(float(item.get("total") or 0) for item in open_invoices))
+    tax = get_tax_accounting(conn, y)
+    franchise = tax.get("franchise") or {}
+    calendar = tax.get("calendar") or []
+    return {
+        "year": y,
+        "profitAndLoss": pl,
+        "months": monthly_results(conn, y),
+        "openInvoiceCount": len(open_invoices),
+        "accountsReceivable": ar,
+        "salesTax": sales_tax,
+        "franchiseUnder": franchise.get("underThreshold"),
+        "upcomingCompliance": [item for item in calendar if item.get("status") == "open"][:6],
+        "crm": crm_summary(conn, y),
+    }
+
+
 def journals_balanced(conn: sqlite3.Connection) -> bool:
     rows = query_all(
         conn,

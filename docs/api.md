@@ -2,13 +2,13 @@
 
 The Python core is behind HTTPS on localhost. Reads and writes go through SQLAlchemy models for the current books schema. The models work on local SQLite now. The same models can target Postgres later; a personal server and the cloud differ only by host. This release does not add Postgres hosting, sign-in, or a desktop/cloud switch.
 
-The desktop Electron app still reads and writes SQLite directly. It does not call this API. The portable does not need Python. Do not open the same books file from the desktop and the API at the same time. Give the API a copy, or use one writer at a time.
+The desktop Electron app starts this API on localhost when it opens and stops it when it quits. The desktop reads and writes the books through the API. The API is the only writer of the SQLite books file. The Windows portable bundles Python 3, the API sources, and the Python packages, and creates the localhost certificate with those packages. Opening the portable does not require a separate Python or OpenSSL install.
 
 The API opens the same SQLite schema, copies the file before migrate, and sends every read and write through `python/versa`.
 
 ## Start
 
-Python 3, OpenSSL, and the packages in `python/requirements.txt` are required. From the project folder:
+From source, Python 3 and the packages in `python/requirements.txt` are required. Those packages include `cryptography`, which writes the localhost certificate. A separate OpenSSL install is not required. From the project folder:
 
 ```bash
 cd python
@@ -188,7 +188,7 @@ Account number is the customer key. `customers.id` stays the row id.
 | POST | `/backup` | Write a timestamped SQLite snapshot |
 | POST | `/restore` | Restore from a backup path. Writes a safety copy first |
 
-Invoice PDFs, Excel export, and contract PDFs return JSON with `base64`. Restore takes `{"path":"..."}` of a local SQLite backup. Close the desktop app before the API opens that same books file.
+Invoice PDFs, Excel export, and contract PDFs return JSON with `base64`. Restore takes `{"path":"..."}` of a local SQLite backup. The desktop starts this API itself; do not open a second writer on the same books file.
 
 ## Prove
 

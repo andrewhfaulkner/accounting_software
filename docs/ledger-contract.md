@@ -1,6 +1,6 @@
 # Versa ledger contract
 
-This note freezes the writes and ledger rules of the current Electron app. Phase 0 lists every write. Phase 1 ports the ledger, CRM, and invoice rules to the Python core in `python/versa`. Phase 2 exposes that core as a localhost HTTPS API (`docs/api.md`). The SQLAlchemy schema and the remaining API routes cover the writes the desktop still owns. The desktop portable still writes SQLite directly and does not call the API. Do not open the same books file from the desktop and the API at the same time. This contract is not a user-facing change.
+This note freezes the writes and ledger rules of the current Electron app. Phase 0 lists every write. Phase 1 ports the ledger, CRM, and invoice rules to the Python core in `python/versa`. Phase 2 exposes that core as a localhost HTTPS API (`docs/api.md`). The SQLAlchemy schema and the remaining API routes cover the writes the desktop owns. The desktop starts that API and no longer writes the SQLite file itself.
 
 `docs/books-contract.md` still covers backup snapshots, restore, and the rule that two computers must not share one SQLite file over a network.
 
@@ -101,10 +101,10 @@ Opening a customer or a blank-number row can also write `account_number`. Tax wo
 
 ## What Phase 1 puts in Python
 
-The Python core uses this same SQLite schema. Numbered migrations copy the database file before each migrate. The Electron portable does not run Python and keeps its current direct SQLite path.
+The Python core uses this same SQLite schema. Numbered migrations copy the database file before each migrate. The desktop starts the Python API and sends books reads and writes through it.
 
-Phase 1 proves customer count, open invoices, trial balance, unique account numbers, notes kept on a new customer, posted invoice lines locked, paid as status-only, and balanced journals. Client-work retainers, contracts, PDF freeze, tax calendar writes, and backup settings stay on the desktop path until a later phase. Invoice posting still honors `suppress_journal` and `defer_on_post` so those rows stay consistent if a copied books file already has them.
+Phase 1 proves customer count, open invoices, trial balance, unique account numbers, notes kept on a new customer, posted invoice lines locked, paid as status-only, and balanced journals. Invoice posting still honors `suppress_journal` and `defer_on_post` so those rows stay consistent if a copied books file already has them.
 
 ## What Phase 2 puts behind HTTPS
 
-The localhost API in `python/versa/api.py` calls that Python core through SQLAlchemy models. It covers customers, notes, invoices, payments, expenses, journals, chart accounts, customer account numbers, vendors, products, deals, quotes, work logs, client-work retainers, contracts, invoice PDFs, company profile and logo, tax calendar, Excel export, backup, and restore. Posted invoice lines stay locked, paid stays status-only, journals stay balanced, account numbers stay unique, and notes stay with the customer. Account number is the customer key. `customers.id` stays the row id. The desktop app is not pointed at the API.
+The localhost API in `python/versa/api.py` calls that Python core through SQLAlchemy models. It covers customers, notes, invoices, payments, expenses, journals, chart accounts, customer account numbers, vendors, products, deals, quotes, work logs, client-work retainers, contracts, invoice PDFs, company profile and logo, tax calendar, Excel export, backup, restore, dashboard reports, and Settings backup links. Posted invoice lines stay locked, paid stays status-only, journals stay balanced, account numbers stay unique, and notes stay with the customer. Account number is the customer key. `customers.id` stays the row id. The desktop app calls this API and does not write the SQLite file itself.

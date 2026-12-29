@@ -2,7 +2,8 @@ const { app, BrowserWindow, ipcMain, dialog, Menu, shell, safeStorage } = requir
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const db = require('./db');
+const db = require('./books-client');
+const localApi = require('./local-api');
 const secrets = require('./secrets');
 const azure = require('./azure');
 const azureBooks = require('./azure-books');
@@ -21,6 +22,9 @@ function keepExistingBooksFolder() {
 }
 keepExistingBooksFolder();
 
+let localApiHandle = null;
+let booksPath = path.join(app.getPath('userData'), 'ledger-local.sqlite');
+
 // Windows ties the taskbar button to the Versa shortcut when this matches
 // build.appId. The packaged package.json drops the build field, so a missing
 // id uses com.ledgerlocal.app instead of crashing at launch.
@@ -36,14 +40,6 @@ function windowIconPath() {
   return candidates.find((candidate) => candidate && fs.existsSync(candidate));
 }
 
-function loadExport() {
-  return require('./export');
-}
-
-function loadPdf() {
-  return require('./pdf');
-}
-
 function remoteStatus(state) {
   if (!state || !Number(state.remote_enabled)) return 'Local only';
   if (state.remote_last_error) return `Remote backup failed — ${state.remote_last_error}`;
@@ -51,8 +47,8 @@ function remoteStatus(state) {
   return 'Remote backup enabled — not run yet';
 }
 
-function backupView() {
-  const state = db.backupState();
+async function backupView() {
+  const state = await db.backupState();
   let hasToken = false;
   let hasPersonalToken = false;
   let azureSignIn = { phase: 'idle', signedIn: false, account: '', userCode: '', verificationUri: '', message: '', error: '' };
@@ -86,7 +82,7 @@ function backupView() {
 }
 
 async function uploadAzureBooks(filePath) {
-  const state = db.backupState();
+  const state = await db.backupState();
   if (!Number(state.azure_backup_enabled)) return { skipped: true };
   try {
     const token = await azure.accessToken({
@@ -103,23 +99,24 @@ async function uploadAzureBooks(filePath) {
       container: state.azure_container,
       token,
     });
-    db.recordAzureBackup({ ok: true });
+    await db.recordAzureBackup({ ok: true });
     return { ok: true, account: uploaded.account, container: uploaded.container, blob: uploaded.blobName };
   } catch (error) {
     const message = error.message || 'Azure backup failed';
-    try { db.recordAzureBackup({ ok: false, error: message }); } catch (_) {}
+    try { await db.recordAzureBackup({ ok: false, error: message }); } catch (_) {}
     return { ok: false, error: message };
   }
 }
 
 async function connectAzureLink(link) {
   const books = db.getDatabasePath();
+  const state = await db.backupState();
   const token = await azure.accessToken({
     dir: app.getPath('userData'),
     safeStorage,
     scope: azure.SQL_SCOPE,
-    tenant: db.backupState().azure_tenant,
-    clientId: db.backupState().azure_client_id,
+    tenant: state.azure_tenant,
+    clientId: state.azure_client_id,
   });
   const opened = await azureBooks.openLinkedSql({ link, booksPath: books, token });
   if (db.getDatabasePath() !== books) throw new Error('The open books must stay in the local SQLite file.');
@@ -135,7 +132,7 @@ function personalToken() {
 }
 
 async function uploadPersonalSnapshot(filePath) {
-  const state = db.backupState();
+  const state = await db.backupState();
   if (!Number(state.personal_enabled) || !state.personal_url) return { skipped: true };
   try {
     const uploaded = await personalBackup.uploadSnapshot({
@@ -143,11 +140,11 @@ async function uploadPersonalSnapshot(filePath) {
       filePath,
       token: personalToken(),
     });
-    db.recordPersonalBackup({ ok: true });
+    await db.recordPersonalBackup({ ok: true });
     return { ok: true, fileName: uploaded.fileName, url: uploaded.url };
   } catch (error) {
     const message = reachError(error, 'Versa could not upload the snapshot to the personal backup address.');
-    try { db.recordPersonalBackup({ ok: false, error: message }); } catch (_) {}
+    try { await db.recordPersonalBackup({ ok: false, error: message }); } catch (_) {}
     return { ok: false, error: message };
   }
 }
@@ -164,7 +161,7 @@ function writeRestoreTemp(bytes, label) {
 }
 
 async function downloadAzureRestoreFile() {
-  const state = db.backupState();
+  const state = await db.backupState();
   if (!state.azure_storage_account || !state.azure_container) {
     throw new Error('Save an Azure storage account and container before restoring from Azure.');
   }
@@ -195,7 +192,7 @@ function reachError(error, fallback) {
 }
 
 async function downloadPersonalRestoreFile() {
-  const state = db.backupState();
+  const state = await db.backupState();
   if (!state.personal_url) throw new Error('Save a personal backup address before restoring from it.');
   try {
     const downloaded = await personalBackup.downloadLatest({
@@ -208,11 +205,10 @@ async function downloadPersonalRestoreFile() {
   }
 }
 
-async function uploadRemoteSnapshot() {
-  const state = db.backupState();
+async function uploadRemoteSnapshot(snapshotPath) {
+  const state = await db.backupState();
   if (!Number(state.remote_enabled)) return { skipped: true };
-  db.flushPersist();
-  const plain = fs.readFileSync(db.getDatabasePath());
+  const plain = fs.readFileSync(snapshotPath);
   const key = secrets.readKey(app.getPath('userData'), safeStorage);
   const encrypted = secrets.encryptSnapshot(plain, key);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -230,11 +226,11 @@ async function uploadRemoteSnapshot() {
     } else {
       throw new Error('Choose a folder or an HTTPS address');
     }
-    db.recordRemoteResult({ ok: true });
+    await db.recordRemoteResult({ ok: true });
     return { ok: true };
   } catch (error) {
     const message = error.message || 'Remote backup failed';
-    db.recordRemoteResult({ ok: false, error: message });
+    await db.recordRemoteResult({ ok: false, error: message });
     return { ok: false, error: message };
   }
 }
@@ -299,8 +295,25 @@ function buildAppMenu() {
   );
 }
 
+async function startBooksService() {
+  booksPath = path.join(app.getPath('userData'), 'ledger-local.sqlite');
+  const started = await localApi.startLocalApi({
+    booksPath,
+    userData: app.getPath('userData'),
+    accessLog: path.join(app.getPath('userData'), 'versa-api-access.log'),
+  });
+  localApiHandle = started;
+  db.connect(started);
+}
+
+async function stopBooksService() {
+  const handle = localApiHandle;
+  localApiHandle = null;
+  if (handle && typeof handle.stop === 'function') await handle.stop();
+}
+
 async function createWindow() {
-  await db.initDatabase(app.getPath('userData'));
+  if (!localApiHandle) await startBooksService();
   buildAppMenu();
   mainWindow = new BrowserWindow({
     width: 1360,
@@ -352,8 +365,17 @@ function withWindow(fn) {
 }
 
 app.whenReady().then(async () => {
-  await createWindow();
-  checkForAppUpdates(false);
+  try {
+    await createWindow();
+    checkForAppUpdates(false);
+  } catch (error) {
+    const message = error && error.message ? error.message : 'Versa could not start the local books service.';
+    try {
+      await stopBooksService();
+    } catch (_) {}
+    dialog.showErrorBox('Versa could not start', message);
+    app.quit();
+  }
 });
 
 function sendUpdateStatus(result) {
@@ -373,11 +395,14 @@ function checkForAppUpdates(manual) {
     return result;
   });
 }
-app.on('before-quit', () => {
-  try {
-    if (typeof db.flushPersist === 'function') db.flushPersist();
-    else db.persist();
-  } catch (_) {}
+let stoppingApi = false;
+app.on('before-quit', (event) => {
+  if (!localApiHandle || stoppingApi) return;
+  event.preventDefault();
+  stoppingApi = true;
+  stopBooksService()
+    .catch(() => {})
+    .finally(() => app.quit());
 });
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
@@ -504,7 +529,7 @@ handle('crm:import', async () => {
   const workbook = XLSX.readFile(result.filePaths[0]);
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
-  return { canceled: false, file: result.filePaths[0], ...db.importCustomers(rows) };
+  return { canceled: false, file: result.filePaths[0], ...(await db.importCustomers(rows)) };
 });
 handle('tax:get', (_e, year) => db.getTaxAccounting(year));
 handle('tax:preview', (_e, p) => db.franchisePreview(p?.revenue, p?.cogs, p?.compensation));
@@ -523,7 +548,7 @@ handle('settings:link', async (_e, p) => {
   const plan = azure.planSqlConnection(p || {});
   let connected = null;
   if (plan.azure) connected = await connectAzureLink(p || {});
-  const row = db.linkDatabase(p || {});
+  const row = await db.linkDatabase(p || {});
   if (db.getDatabasePath() !== books) throw new Error('The open books must stay in the local SQLite file.');
   if (!connected) return row;
   return db.markLinkedConnection(row.id, {
@@ -533,7 +558,7 @@ handle('settings:link', async (_e, p) => {
   });
 });
 handle('settings:connect', async (_e, id) => {
-  const link = db.linkedDatabaseRow(id);
+  const link = await db.linkedDatabaseRow(id);
   if (!link) throw new Error('Linked database not found');
   try {
     const connected = await connectAzureLink(link);
@@ -543,7 +568,7 @@ handle('settings:connect', async (_e, id) => {
       database: connected.info.database || connected.plan.database,
     });
   } catch (error) {
-    db.markLinkedConnection(link.id, { ok: false, error: error.message || 'Azure SQL connection failed' });
+    await db.markLinkedConnection(link.id, { ok: false, error: error.message || 'Azure SQL connection failed' });
     throw error;
   }
 });
@@ -572,15 +597,15 @@ handle('settings:pickNew', async () => {
 });
 handle('settings:backupState', () => backupView());
 handle('settings:backupNow', async (_e, dest) => {
-  const saved = db.backupCompanyFile(dest || '');
-  const remote = await uploadRemoteSnapshot();
+  const saved = await db.backupCompanyFile(dest || '');
+  const remote = await uploadRemoteSnapshot(saved.path);
   const azureBackup = await uploadAzureBooks(saved.path);
   const personal = await uploadPersonalSnapshot(saved.path);
   const azureOk = !!(azureBackup && azureBackup.ok);
   const personalOk = !!(personal && personal.ok);
   const target = azureOk && personalOk ? 'both' : azureOk ? 'azure' : personalOk ? 'personal' : 'local';
-  db.recordBackupTarget(target);
-  return { ...saved, remote, azure: azureBackup, personal, backup_target: target, ...backupView() };
+  await db.recordBackupTarget(target);
+  return { ...saved, remote, azure: azureBackup, personal, backup_target: target, ...(await backupView()) };
 });
 handle('settings:restore', (_e, filePath) => db.restoreCompanyFile(filePath));
 handle('settings:restoreRemote', async (_e, source) => {
@@ -605,20 +630,20 @@ handle('settings:pickRestore', async () => {
   if (result.canceled || !result.filePaths?.[0]) return { canceled: true };
   return { canceled: false, path: result.filePaths[0] };
 });
-handle('settings:remoteSave', (_e, payload = {}) => {
-  const saved = db.setRemoteMeta(payload);
+handle('settings:remoteSave', async (_e, payload = {}) => {
+  const saved = await db.setRemoteMeta(payload);
   if (payload.token) {
     const current = secrets.readSecret(app.getPath('userData'), safeStorage);
     secrets.writeSecret(app.getPath('userData'), { ...current, token: String(payload.token) }, safeStorage);
   }
-  return backupView() || saved;
+  return (await backupView()) || saved;
 });
-handle('settings:azureSave', (_e, payload = {}) => {
-  db.setAzureSettings(payload || {});
+handle('settings:azureSave', async (_e, payload = {}) => {
+  await db.setAzureSettings(payload || {});
   return backupView();
 });
-handle('settings:personalSave', (_e, payload = {}) => {
-  db.setPersonalBackup(payload || {});
+handle('settings:personalSave', async (_e, payload = {}) => {
+  await db.setPersonalBackup(payload || {});
   if (payload.token) {
     const current = secrets.readSecret(app.getPath('userData'), safeStorage);
     secrets.writeSecret(app.getPath('userData'), { ...current, personalToken: String(payload.token) }, safeStorage);
@@ -626,7 +651,7 @@ handle('settings:personalSave', (_e, payload = {}) => {
   return backupView();
 });
 handle('azure:startSignIn', async () => {
-  const state = db.backupState();
+  const state = await db.backupState();
   const status = await azure.beginSignIn({
     tenant: state.azure_tenant,
     clientId: state.azure_client_id,
@@ -654,7 +679,8 @@ handle('contracts:delete', (_e, id) => db.deleteContract(id));
 handle('contracts:reminders', () => db.listContractReminders());
 handle('contracts:dismiss', (_e, id) => db.dismissContractReminder(id));
 handle('contracts:pdf', async (_e, id) => {
-  const { buffer, fileName } = await db.contractSummaryPdf(id);
+  const pdf = await db.contractSummaryPdf(id);
+  const fileName = pdf.file_name || pdf.fileName || `contract-${id}.pdf`;
   const result = await dialog.showSaveDialog(mainWindow, {
     title: 'Save contract summary',
     defaultPath: fileName,
@@ -662,7 +688,7 @@ handle('contracts:pdf', async (_e, id) => {
   });
   restoreRendererFocus();
   if (result.canceled || !result.filePath) return { canceled: true };
-  fs.writeFileSync(result.filePath, buffer);
+  fs.writeFileSync(result.filePath, Buffer.from(pdf.base64, 'base64'));
   return { canceled: false, path: result.filePath };
 });
 
@@ -675,50 +701,51 @@ handle('export:excel', async () => {
   });
   restoreRendererFocus();
   if (result.canceled || !result.filePath) return { canceled: true };
-  const { exportToExcel } = loadExport();
-  const exportResult = await exportToExcel(result.filePath);
+  const exported = await db.exportExcel();
+  fs.writeFileSync(result.filePath, Buffer.from(exported.base64, 'base64'));
   restoreRendererFocus();
-  return { canceled: false, ...exportResult };
+  return {
+    canceled: false,
+    path: result.filePath,
+    fileName: exported.file_name,
+    byteLength: exported.byte_length,
+  };
 });
 
 handle('invoices:pdfPreview', async (_e, id) => {
-  const { generateInvoicePdfBuffer } = loadPdf();
-  const { buffer, invoice, fileName, invoiceNumber } = await generateInvoicePdfBuffer(id);
+  const pdf = await db.invoicePdf(id);
   return {
     ok: true,
-    invoiceId: invoice.id,
-    invoiceNumber: invoiceNumber || invoice.invoice_number,
-    fileName,
-    base64: buffer.toString('base64'),
+    invoiceId: pdf.invoice_id || id,
+    invoiceNumber: pdf.invoice_number,
+    fileName: pdf.file_name,
+    base64: pdf.base64,
   };
 });
 
 async function saveInvoicePdf(id) {
-  const invoice = db.getInvoice(id);
-  if (!invoice) throw new Error('Invoice not found');
-  const { generateInvoicePdf, suggestedPdfName } = loadPdf();
+  const pdf = await db.invoicePdf(id);
   const result = await dialog.showSaveDialog(mainWindow, {
     title: 'Save invoice PDF',
-    defaultPath: suggestedPdfName(invoice),
+    defaultPath: pdf.file_name || `invoice-${id}.pdf`,
     filters: [{ name: 'PDF', extensions: ['pdf'] }],
   });
   restoreRendererFocus();
   if (result.canceled || !result.filePath) return { canceled: true };
-  const pdfResult = await generateInvoicePdf(id, result.filePath);
+  fs.writeFileSync(result.filePath, Buffer.from(pdf.base64, 'base64'));
   restoreRendererFocus();
-  return { canceled: false, ...pdfResult };
+  return { canceled: false, path: result.filePath, invoiceId: pdf.invoice_id || id, sha256: pdf.sha256, fileName: pdf.file_name };
 }
 
 handle('invoices:pdfSave', async (_e, id) => saveInvoicePdf(id));
 handle('invoices:pdf', async (_e, id) => saveInvoicePdf(id));
 handle('invoices:pdfOpen', async (_e, id) => {
-  const { generateInvoicePdfBuffer, suggestedPdfName } = loadPdf();
-  const { buffer, invoice } = await generateInvoicePdfBuffer(id);
+  const pdf = await db.invoicePdf(id);
   const tempDir = path.join(os.tmpdir(), 'ledger-local-pdf');
   fs.mkdirSync(tempDir, { recursive: true });
-  const tempPath = path.join(tempDir, suggestedPdfName(invoice));
-  fs.writeFileSync(tempPath, buffer);
+  const tempPath = path.join(tempDir, pdf.file_name || `invoice-${id}.pdf`);
+  fs.writeFileSync(tempPath, Buffer.from(pdf.base64, 'base64'));
   const openError = await shell.openPath(tempPath);
   if (openError) throw new Error(openError);
-  return { ok: true, path: tempPath, invoiceId: invoice.id };
+  return { ok: true, path: tempPath, invoiceId: pdf.invoice_id || id };
 });

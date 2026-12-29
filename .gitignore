@@ -11,3 +11,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .versa-certs/
+build/python-runtime/
+build/python-*-embed-amd64.zip
+

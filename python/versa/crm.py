@@ -987,4 +987,251 @@ def match_customer(conn: sqlite3.Connection, external_crm_id: str = "", email: s
     return None
 
 
+def _normalize_email(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def crm_summary(conn: sqlite3.Connection, year: Any = None) -> dict:
+    from .db import current_year
+
+    y = str(int(year or current_year()))
+    deals = list_deals(conn)
+    stages = []
+    for stage in DEAL_STAGES:
+        rows = [deal for deal in deals if deal.get("stage") == stage["id"]]
+        stages.append(
+            {
+                "stage": stage["id"],
+                "label": stage["label"],
+                "count": len(rows),
+                "value": money(sum(float(deal.get("estimated_value") or 0) for deal in rows)),
+                "weighted": money(sum(float(deal.get("weighted_value") or 0) for deal in rows)),
+            }
+        )
+    open_deals = [deal for deal in deals if deal.get("stage") not in ("won", "lost")]
+    won = [
+        deal
+        for deal in deals
+        if deal.get("stage") == "won" and str(deal.get("won_at") or deal.get("updated_at") or "")[:4] == y
+    ]
+    lost = [
+        deal
+        for deal in deals
+        if deal.get("stage") == "lost" and str(deal.get("lost_at") or deal.get("updated_at") or "")[:4] == y
+    ]
+    closed = len(won) + len(lost)
+    linked = query_all(
+        conn,
+        """SELECT DISTINCT i.id, i.status, i.total, i.subtotal, i.sales_tax_amount, i.journal_entry_id, i.payment_journal_entry_id
+           FROM invoices i
+           LEFT JOIN deals d ON d.invoice_id = i.id AND d.deleted_at IS NULL
+           WHERE i.deleted_at IS NULL
+             AND i.status IN ('sent', 'paid')
+             AND substr(i.issue_date, 1, 4) = ?
+             AND (i.deal_id IS NOT NULL OR d.id IS NOT NULL)""",
+        (y,),
+    )
+    expense_rows = query_all(
+        conn,
+        """SELECT amount FROM expenses
+           WHERE deleted_at IS NULL AND (customer_id IS NOT NULL OR deal_id IS NOT NULL)
+             AND substr(date, 1, 4) = ?""",
+        (y,),
+    )
+    tasks = list_activities(conn, open_only=True, task_only=True)
+    return {
+        "year": int(y),
+        "stages": stages,
+        "openDealCount": len(open_deals),
+        "openPipelineValue": money(sum(float(deal.get("estimated_value") or 0) for deal in open_deals)),
+        "weightedPipeline": money(sum(float(deal.get("weighted_value") or 0) for deal in open_deals)),
+        "wonCount": len(won),
+        "wonValue": money(sum(float(deal.get("estimated_value") or 0) for deal in won)),
+        "lostCount": len(lost),
+        "lostValue": money(sum(float(deal.get("estimated_value") or 0) for deal in lost)),
+        "winRate": round((len(won) / closed) * 1000) / 10 if closed else None,
+        "invoicedFromDeals": money(sum(float(row.get("total") or 0) for row in linked)),
+        "collectedFromDeals": money(
+            sum(float(row.get("total") or 0) for row in linked if row.get("status") == "paid")
+        ),
+        "linkedExpenseTotal": money(sum(float(row.get("amount") or 0) for row in expense_rows)),
+        "openTaskCount": len(tasks),
+        "overdueTaskCount": len([task for task in tasks if task.get("overdue")]),
+        "openTasks": tasks[:8],
+        "ownership": "CRM keeps relationship data (contacts, deals, activities, quotes). Accounting keeps customers as billing entities, invoices, payments, expenses, and the ledger. External CRM ids are stored for a later connector; this build does not sync to HubSpot or another service.",
+    }
+
+
+def find_duplicate_customers(conn: sqlite3.Connection) -> list[dict]:
+    customers = list_customers(conn)
+    groups: list[dict] = []
+
+    def push_group(match: str, key: str, ids: list) -> None:
+        unique = list(dict.fromkeys(ids))
+        if len(unique) < 2:
+            return
+        if any(group["match"] == match and group["key"] == key for group in groups):
+            return
+        groups.append(
+            {
+                "match": match,
+                "key": key,
+                "customers": [
+                    {
+                        "id": customer_id,
+                        "name": next((item.get("name") for item in customers if int(item["id"]) == int(customer_id)), "")
+                        or "",
+                        "email": next(
+                            (
+                                item.get("email") or item.get("billing_email") or ""
+                                for item in customers
+                                if int(item["id"]) == int(customer_id)
+                            ),
+                            "",
+                        ),
+                    }
+                    for customer_id in unique
+                ],
+            }
+        )
+
+    by_email: dict[str, list] = {}
+    by_name: dict[str, list] = {}
+    for customer in customers:
+        for email in (customer.get("email"), customer.get("billing_email")):
+            key = _normalize_email(email)
+            if not key:
+                continue
+            by_email.setdefault(key, []).append(customer["id"])
+        name_key = customer.get("normalized_name") or normalize_customer_name(customer.get("name"))
+        if name_key:
+            by_name.setdefault(name_key, []).append(customer["id"])
+    for contact in query_all(conn, "SELECT customer_id, email FROM customer_contacts WHERE deleted_at IS NULL AND email <> ''"):
+        key = _normalize_email(contact.get("email"))
+        if not key:
+            continue
+        by_email.setdefault(key, []).append(contact["customer_id"])
+    for key, ids in by_email.items():
+        push_group("email", key, ids)
+    for key, ids in by_name.items():
+        push_group("name", key, ids)
+    return groups
+
+
+def _canon_key(key: Any) -> str:
+    return "".join(ch for ch in str(key or "").lower() if ch.isalnum())
+
+
+def _pick(mapped: dict, keys: list[str]) -> str:
+    for key in keys:
+        if mapped.get(key) is not None and str(mapped.get(key)).strip():
+            return str(mapped.get(key)).strip()
+    return ""
+
+
+def import_customers(conn: sqlite3.Connection, rows: list) -> dict:
+    created = 0
+    updated = 0
+    skipped = 0
+    details = []
+    for index, raw in enumerate(rows or []):
+        mapped = {_canon_key(key): value for key, value in (raw or {}).items()}
+        company = _pick(mapped, ["company", "customer", "account", "companyname", "legalname", "accountname"])
+        person_name = _pick(mapped, ["name", "fullname"])
+        first = _pick(mapped, ["firstname", "first"])
+        last = _pick(mapped, ["lastname", "last"])
+        contact_name = (
+            _pick(mapped, ["contact", "contactname", "person"])
+            or " ".join(part for part in (first, last) if part)
+            or ("" if company else person_name)
+        )
+        name = company or person_name or contact_name
+        if not name:
+            skipped += 1
+            continue
+        email = _pick(mapped, ["email", "emailaddress", "billingemail"])
+        phone = _pick(mapped, ["phone", "telephone", "mobile"])
+        payload = {
+            "name": name,
+            "email": email,
+            "phone": phone,
+            "contact": contact_name if contact_name and contact_name != name else _pick(mapped, ["contact", "contactname", "person"]),
+            "industry": _pick(mapped, ["industry"]),
+            "source": _pick(mapped, ["source", "leadsource"]),
+            "owner": _pick(mapped, ["owner"]),
+            "external_crm_id": _pick(mapped, ["externalcrmid", "externalid", "crmid"]),
+            "tags": _pick(mapped, ["tags", "tag"]),
+            "notes": _pick(mapped, ["notes", "note"]),
+            "billing_email": _pick(mapped, ["billingemail"]),
+        }
+        match = match_customer(
+            conn,
+            external_crm_id=payload["external_crm_id"],
+            email=payload["email"] or payload["billing_email"],
+            name=payload["name"],
+        )
+        compact = {key: value for key, value in payload.items() if str(value or "").strip()}
+        if match:
+            existing = match["customer"]
+            contacts = [dict(contact) for contact in (existing.get("contacts") or [])]
+            if contact_name or email:
+                email_key = _normalize_email(email)
+                idx = next(
+                    (
+                        i
+                        for i, contact in enumerate(contacts)
+                        if email_key and _normalize_email(contact.get("email")) == email_key
+                    ),
+                    -1,
+                )
+                contact_payload = {
+                    "name": contact_name or person_name or name,
+                    "email": email,
+                    "phone": phone,
+                    "title": _pick(mapped, ["title", "jobtitle"]),
+                    "source": payload["source"],
+                    "owner": payload["owner"],
+                    "external_crm_id": payload["external_crm_id"],
+                    "is_primary": len(contacts) == 0,
+                    "is_billing": len(contacts) == 0,
+                }
+                if idx >= 0:
+                    contacts[idx] = {**contacts[idx], **contact_payload, "id": contacts[idx].get("id")}
+                else:
+                    contacts.append(contact_payload)
+            customer = update_customer(conn, existing["id"], {**compact, "contacts": contacts})
+            action = "updated"
+            updated += 1
+        else:
+            contacts = []
+            if contact_name or email or phone:
+                contacts.append(
+                    {
+                        "name": contact_name or name,
+                        "email": email,
+                        "phone": phone,
+                        "title": _pick(mapped, ["title", "jobtitle"]),
+                        "source": payload["source"],
+                        "owner": payload["owner"],
+                        "external_crm_id": payload["external_crm_id"],
+                        "is_primary": True,
+                        "is_billing": True,
+                    }
+                )
+            customer = create_customer(conn, {**compact, "contacts": contacts})
+            action = "created"
+            created += 1
+        if len(details) < 40:
+            details.append(
+                {
+                    "row": index + 2,
+                    "action": action,
+                    "matchedOn": (match or {}).get("matchedOn") or "",
+                    "id": customer["id"],
+                    "name": customer["name"],
+                }
+            )
+    return {"created": created, "updated": updated, "skipped": skipped, "details": details}
+
+
 _ = (create_customer, list_customers, update_customer)

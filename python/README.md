@@ -1,6 +1,6 @@
 # Versa Python core
 
-Ledger, CRM, and invoice rules for the same SQLite schema the Electron app uses. The desktop portable does not run this package. SQLAlchemy models in `versa/models.py` cover that schema, including the tables the desktop still writes directly. The models work with local SQLite now and can target Postgres later. Personal server and cloud would differ only by host. This package does not host Postgres.
+Ledger, CRM, and invoice rules for the same SQLite schema the Electron app uses. `npm start` launches this package as a localhost HTTPS API. The Windows portable ships this package with a bundled Python 3 runtime and the packages in `requirements.txt`. SQLAlchemy models in `versa/models.py` cover that schema. The models work with local SQLite now and can target Postgres later. Personal server and cloud would differ only by host. This package does not host Postgres.
 
 ```bash
 cd python
@@ -13,7 +13,7 @@ python3 -m versa /path/to/ledger-local.sqlite
 
 ## Localhost HTTPS API
 
-The localhost API serves that core. Electron still writes SQLite directly and does not call this API. Do not open the same books file from the desktop and the API at the same time.
+The localhost API serves that core. The desktop app starts this API in the background and reads and writes books through it. The API is the only writer of the books file.
 
 ```bash
 cd python

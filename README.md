@@ -11,7 +11,7 @@ Simple free desktop accounting MVP for Windows. Track expenses and invoices offl
 - **Invoice PDF**: generate a local PDF for any invoice row (ready to send for payment)
 - **CRM**: pipeline (lead → won/lost), products with taxability and income accounts, quotes, tasks and activity history, customer dedupe/import
 - **Deal to invoice**: a won deal or an accepted quote creates a draft invoice. Sending and paying it posts the ledger and updates the deal.
-- Local persistence via SQLite (`sql.js`) under the Electron user data folder (`ledger-local.sqlite`)
+- Local persistence via SQLite under the Electron user data folder (`ledger-local.sqlite`). The desktop starts a localhost HTTPS API and reads and writes books through that API.
 - **Backup**: timestamped SQLite snapshots. Backup Now can upload that snapshot to Azure Blob and to a personal backup address. Restore replaces the local file from a backup file, Azure, or that address. The books stay in the local file, including offline.
 
 ## Requirements
@@ -36,7 +36,7 @@ npm install
 npm start
 ```
 
-Rebuild the portable exe with `npm run build:win`. Build the installer with `npm run build:installer` (`dist\Versa-1.0.0-Setup.exe`).
+Rebuild the portable exe with `npm run build:win`. That command downloads the Windows embeddable Python runtime and installs the books packages into it. Build the installer with `npm run build:installer` (`dist\Versa-1.0.0-Setup.exe`).
 
 ## Data location
 
@@ -48,9 +48,9 @@ Authoritative tables: `clients`, `expenses`, `invoices`, `invoice_items`, `invoi
 
 The ledger rules are in `docs/books-contract.md`. The write inventory and keys that must stay identical are in `docs/ledger-contract.md`. Do not open that SQLite file over a network share.
 
-The Python core in `python/versa` ports those ledger, CRM, and invoice rules to the same SQLite schema. SQLAlchemy models map that schema. The desktop portable does not run Python. Prove the core with `cd python && python3 -m pip install -r requirements.txt && python3 -m unittest discover -s tests -v`.
+The Python core in `python/versa` ports those ledger, CRM, and invoice rules to the same SQLite schema. SQLAlchemy models map that schema. `npm start` starts the localhost HTTPS API and points the desktop at it. The Windows portable ships a bundled Python 3 runtime, the `python/` sources, and the packages in `python/requirements.txt`, so opening the portable does not require a separate Python or OpenSSL install. Prove the core with `cd python && python3 -m pip install -r requirements.txt && python3 -m unittest discover -s tests -v`.
 
-A localhost HTTPS API can serve that core with `cd python && python3 -m versa.api /path/to/ledger-local.sqlite`. The desktop app still writes SQLite directly. Do not open the same books file from the desktop and the API at the same time. How to start and call the API is in `docs/api.md`.
+A localhost HTTPS API can also be started by hand with `cd python && python3 -m versa.api /path/to/ledger-local.sqlite`. How to call the API is in `docs/api.md`. The API is the only writer of the books file.
 
 ## Personal backup box
 
