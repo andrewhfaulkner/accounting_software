@@ -36,7 +36,7 @@ npm install
 npm start
 ```
 
-Rebuild the portable exe with `npm run build:win`. Build the installer with `npm run build:installer` (`dist\Versa-1.0.0-Setup.exe`).
+Rebuild the portable exe with `npm run build:win`. That command downloads the Windows embeddable Python runtime and installs the books packages into it. Build the installer with `npm run build:installer` (`dist\Versa-1.0.0-Setup.exe`).
 
 ## Data location
 
@@ -48,7 +48,7 @@ Authoritative tables: `clients`, `expenses`, `invoices`, `invoice_items`, `invoi
 
 The ledger rules are in `docs/books-contract.md`. The write inventory and keys that must stay identical are in `docs/ledger-contract.md`. Do not open that SQLite file over a network share.
 
-The Python core in `python/versa` ports those ledger, CRM, and invoice rules to the same SQLite schema. SQLAlchemy models map that schema. `npm start` starts the localhost HTTPS API and points the desktop at it. The Windows portable does not ship Python yet. Prove the core with `cd python && python3 -m pip install -r requirements.txt && python3 -m unittest discover -s tests -v`.
+The Python core in `python/versa` ports those ledger, CRM, and invoice rules to the same SQLite schema. SQLAlchemy models map that schema. `npm start` starts the localhost HTTPS API and points the desktop at it. The Windows portable ships a bundled Python 3 runtime, the `python/` sources, and the packages in `python/requirements.txt`, so opening the portable does not require a separate Python or OpenSSL install. Prove the core with `cd python && python3 -m pip install -r requirements.txt && python3 -m unittest discover -s tests -v`.
 
 A localhost HTTPS API can also be started by hand with `cd python && python3 -m versa.api /path/to/ledger-local.sqlite`. How to call the API is in `docs/api.md`. The API is the only writer of the books file.
 

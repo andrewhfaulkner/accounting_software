@@ -11,6 +11,23 @@ function pythonRoot() {
   return path.join(__dirname, '..', 'python');
 }
 
+function bundledPython() {
+  if (!process.resourcesPath) return '';
+  const runtime = path.join(process.resourcesPath, 'python-runtime');
+  const names = process.platform === 'win32' ? ['python.exe'] : ['bin/python3', 'python3', 'python.exe'];
+  for (const name of names) {
+    const candidate = path.join(runtime, name);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return '';
+}
+
+function packagedBooksService() {
+  return Boolean(
+    process.resourcesPath && fs.existsSync(path.join(process.resourcesPath, 'python', 'versa', 'api.py'))
+  );
+}
+
 function pythonCandidates() {
   const named = String(process.env.VERSA_PYTHON || '').trim();
   return [...new Set([named, 'python3', 'python'].filter(Boolean))];
@@ -31,6 +48,15 @@ function canRun(command) {
 }
 
 async function findPython() {
+  const bundled = bundledPython();
+  if (bundled) {
+    const found = await canRun(bundled);
+    if (found) return bundled;
+    throw new Error('Versa could not start the bundled local books service.');
+  }
+  if (packagedBooksService()) {
+    throw new Error('This copy of Versa is missing its bundled Python runtime.');
+  }
   for (const command of pythonCandidates()) {
     const found = await canRun(command);
     if (found) return command;
@@ -105,7 +131,12 @@ async function startLocalApi({ booksPath, userData, accessLog } = {}) {
     ...process.env,
     PYTHONPATH: pythonDir,
     PYTHONUNBUFFERED: '1',
+    PYTHONNOUSERSITE: '1',
   };
+  if (path.isAbsolute(python)) {
+    const runtimeDir = path.dirname(python);
+    env.PATH = `${runtimeDir}${path.delimiter}${env.PATH || ''}`;
+  }
   if (accessLog) env.VERSA_API_ACCESS_LOG = accessLog;
 
   const child = spawn(
@@ -115,6 +146,7 @@ async function startLocalApi({ booksPath, userData, accessLog } = {}) {
       cwd: pythonDir,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
     }
   );
 
@@ -141,7 +173,7 @@ async function startLocalApi({ booksPath, userData, accessLog } = {}) {
 
   const started = Date.now();
   let lastError = null;
-  while (Date.now() - started < 20000) {
+  while (Date.now() - started < 60000) {
     if (exited) {
       const detail = (stderr || stdout || 'The local books service stopped before it was ready.').trim();
       throw new Error(`Versa could not start the local books service. ${detail}`);
@@ -194,4 +226,5 @@ module.exports = {
   stopLocalApi,
   findPython,
   pythonRoot,
+  bundledPython,
 };

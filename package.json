@@ -12,9 +12,10 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron .",
-    "build:win": "electron-builder --win portable --x64",
-    "build:installer": "electron-builder --win nsis --x64",
-    "dist": "electron-builder --win portable --x64"
+    "prepare:python": "node scripts/prepare-python-runtime.js",
+    "build:win": "node scripts/prepare-python-runtime.js && electron-builder --win portable --x64",
+    "build:installer": "node scripts/prepare-python-runtime.js && electron-builder --win nsis --x64",
+    "dist": "node scripts/prepare-python-runtime.js && electron-builder --win portable --x64"
   },
   "keywords": [
     "accounting",
@@ -61,6 +62,15 @@
       {
         "from": "backup/versa-backup-box.js",
         "to": "versa-backup-box.js"
+      },
+      {
+        "from": "python",
+        "to": "python",
+        "filter": ["**/*", "!tests/**", "!**/__pycache__/**", "!**/*.pyc"]
+      },
+      {
+        "from": "build/python-runtime",
+        "to": "python-runtime"
       }
     ],
     "win": {
